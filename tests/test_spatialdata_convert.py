@@ -418,6 +418,50 @@ class TestExportSampleSubsetView:
         assert set(samples) == {"sample_0", "sample_1"}
 
 
+# ── Sparse X exported as CSC (TissUUmaps reads gene columns only from CSC) ─────
+
+def _x_encoding(store_path, table_key):
+    import zarr
+
+    return zarr.open_group(store_path, mode="r")[f"tables/{table_key}/X"].attrs["encoding-type"]
+
+
+class TestSparseXStoredAsCsc:
+    def test_cell_and_units_x_stored_as_csc_and_read_back_as_csr(self, tmp_path):
+        import numpy as np
+        from scipy import sparse
+
+        from insitupy.spatialdata import read_spatialdata
+
+        xd = make_insitudata(n_cells=6, with_boundaries=True)
+        cell_table = xd.cells["main"].table
+        cell_table.X = sparse.csr_matrix(cell_table.X)
+        expected_cells = cell_table.X.toarray()
+        su = make_units(["u0", "u1", "u2"], unit_type="niche", n_vars=3, seed=7)
+        su.table.X = sparse.csr_matrix(su.table.X)
+        xd.add_units(su)
+        expected_units = xd.units["niche"].table.X.toarray()
+
+        sdata = convert_to_spatialdata(xd)
+        sdata.write(tmp_path / "csc.zarr")
+
+        assert _x_encoding(tmp_path / "csc.zarr", "CELLS.main.table") == "csc_matrix"
+        assert _x_encoding(tmp_path / "csc.zarr", "UNITS.niche.table") == "csc_matrix"
+        assert cell_table.X.format == "csr"  # the user's table is not modified
+
+        read_back = read_spatialdata(tmp_path / "csc.zarr", strict=True, verbose=False)
+        x_cells = read_back.cells["main"].table.X
+        x_units = read_back.units["niche"].table.X
+        assert x_cells.format == "csr" and x_units.format == "csr"
+        np.testing.assert_array_equal(x_cells.toarray(), expected_cells)
+        np.testing.assert_array_equal(x_units.toarray(), expected_units)
+
+    def test_dense_x_stays_dense(self, tmp_path):
+        xd = make_insitudata(n_cells=4)
+        convert_to_spatialdata(xd).write(tmp_path / "dense.zarr")
+        assert _x_encoding(tmp_path / "dense.zarr", "CELLS.main.table") == "array"
+
+
 # ── default color for shapes without a color column ──────────────────────────
 
 class TestShapesWithoutColorColumn:

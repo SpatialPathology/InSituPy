@@ -15,6 +15,7 @@ from typing import Union
 import numpy as np
 import pandas as pd
 from anndata import AnnData
+from scipy import sparse
 
 from insitupy._constants import (
     MODALITIES,
@@ -46,6 +47,7 @@ from insitupy.spatialdata._convert import (
     _transform_units_for_spatialdata,
     _validate_boundaries_data_format,
     _validate_foreign_spec,
+    _x_to_csr,
 )
 from insitupy.utils.utils import convert_to_list
 
@@ -228,6 +230,10 @@ def convert_to_spatialdata(
             ``sdata.attrs["insitupy_spatialdata_dialect"]``, including ``uid``/``slide_id``/
             ``sample_id`` identity for each sample (or flat ``slide_id``/``sample_id`` for a
             bare ``InSituData``).
+
+            Sparse expression matrices (``X`` of cell, units and ``TABLES.<layer>`` tables)
+            are stored as CSC, which TissUUmaps needs to read gene columns. The InSituPy
+            readers convert them back to CSR.
 
     Raises:
         ImportError: If the ``spatialdata`` package is not installed.
@@ -962,7 +968,7 @@ def convert_table_from_spatialdata(
     else:
         covered_labels, row_filter = convert_to_list(covered_labels), True
 
-    return TableAccessor._reconstruct(
+    table = TableAccessor._reconstruct(
         full,
         covered_labels=covered_labels,
         labels=labels,
@@ -970,3 +976,9 @@ def convert_table_from_spatialdata(
         label_col=label_col,
         row_filter=row_filter,
     )
+    # the export stores a sparse X as CSC; copy a view only when it needs converting
+    if sparse.issparse(table.X) and table.X.format == "csc":
+        if table.is_view:
+            table = table.copy()
+        _x_to_csr(table)
+    return table

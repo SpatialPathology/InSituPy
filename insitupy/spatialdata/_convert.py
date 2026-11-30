@@ -26,6 +26,7 @@ import dask.dataframe as dd
 import numpy as np
 import pandas as pd
 from anndata import AnnData
+from scipy import sparse
 from skimage.measure import regionprops_table
 from xarray import DataArray
 
@@ -187,6 +188,22 @@ def _group_elements_by_sample(sdata: SpatialData) -> dict[str | None, dict[str, 
         stripped_key = ".".join([modality, *locator_parts]) if locator_parts else modality
         samples[sample_uid][stripped_key] = (elem_type, elem)
     return dict(samples)
+
+
+def _x_to_csc(adata: AnnData) -> None:
+    """Store a sparse ``adata.X`` column-major (CSC), in place.
+
+    TissUUmaps reads matrix columns (one gene for all cells) only from CSC, so gene
+    colouring fails on a CSR export. Same size as CSR; dense ``X`` is left alone.
+    """
+    if sparse.issparse(adata.X) and adata.X.format != "csc":
+        adata.X = adata.X.tocsc()
+
+
+def _x_to_csr(adata: AnnData) -> None:
+    """Undo :func:`_x_to_csc` on read, in place, so in-memory behaviour stays row-major."""
+    if sparse.issparse(adata.X) and adata.X.format == "csc":
+        adata.X = adata.X.tocsr()
 
 
 def _transform_anndata_for_spatialdata(
@@ -485,6 +502,7 @@ def _transform_table_for_spatialdata(
                 # see https://spatialdata.scverse.org/en/latest/tutorials/notebooks/notebooks/examples/tables.html#construct-a-table-annotating-1-or-more-spatialelements
                 _assert_key_absent(tables, tables_key, "cell table")
                 _assert_key_absent(cell_shapes, circles_dict_key, "cell shapes")
+                _x_to_csc(adata)  # adata is the helper's own copy
                 tables[tables_key] = TableModel.parse(adata)
                 cell_shapes[circles_dict_key] = circles
 
@@ -642,6 +660,7 @@ def _transform_units_for_spatialdata(
 
                 _assert_key_absent(tables, table_dict_key, "units table")
                 _assert_key_absent(unit_shapes, shapes_key, "units shapes")
+                _x_to_csc(adata)
                 tables[table_dict_key] = TableModel.parse(adata)
                 unit_shapes[shapes_key] = ShapesModel.parse(sud.shapes)
     return tables, unit_shapes
@@ -789,6 +808,7 @@ def _transform_concat_tables_for_spatialdata(
             locator=cells_layer,
         )
         _assert_key_absent(tables, key, "concatenated table")
+        _x_to_csc(adata)  # read fresh from disk above, safe to modify
         tables[key] = TableModel.parse(adata)
 
     return tables
@@ -1154,6 +1174,7 @@ def _build_cells_into_insitudata(
         # Drop writer-injected bookkeeping columns/uns before handing the table
         # back to the user - they were never part of the original in-memory table.
         table = table.copy()
+        _x_to_csr(table)
         for col in ("cell_id", "region", "_insitupy_seg_mask_value"):
             if col in table.obs.columns:
                 del table.obs[col]
@@ -1193,6 +1214,7 @@ def _build_units_into_insitudata(
         _, shapes = shapes_entry
 
         table = table.copy()
+        _x_to_csr(table)
         for col in ("unit_id", "region"):
             if col in table.obs.columns:
                 del table.obs[col]

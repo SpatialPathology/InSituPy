@@ -37,6 +37,9 @@ that: it returns a plain `AnnData`, not a modification of the reconstructed expe
 
 Current dialect version: **3** (`insitupy._constants.SPATIALDATA_DIALECT_VERSION`).
 
+CSC-encoded expression matrices are an **additive dialect-3 extension**: stores with CSR
+or CSC `X` are both dialect 3 and both read (see "Expression matrices" below).
+
 Version 3 added the `TABLES.<layer>` concatenated-table element
 (`InSituExperiment.build_table()`'s union table), the `tables` derived modality
 (`insitupy._constants.SPATIALDATA_DERIVED_MODALITIES`), and
@@ -223,6 +226,16 @@ This is namespaced under a single key (not written at the top level of `attrs`) 
 `convert_from_spatialdata()` forwards the whole `sdata.attrs` dict into each reconstructed
 `InSituData`'s `method_params`; namespacing keeps the dialect descriptor from polluting that
 dict with unrelated top-level keys.
+
+## Expression matrices
+
+A sparse `X` of `CELLS.<key>.table`, `UNITS.<key>.table` and `TABLES.<layer>` is written as CSC
+(anndata encoding `csc_matrix`), not CSR. TissUUmaps reads matrix columns (one gene for all cells)
+only from CSC, so gene colouring needs it; it is the same size as CSR, and other tools (scanpy,
+napari-spatialdata) read CSC too, with slower row-wise operations. InSituPy's readers
+(`convert_from_spatialdata()`, `convert_table_from_spatialdata()`) convert it back to CSR, so the
+in-memory tables are unchanged. A dense `X` is written as is. Stores written before this change
+carry CSR; both read.
 
 ## Zarr format
 
