@@ -27,11 +27,15 @@ missing, stop and say so.
 
 ## Step 0: Load the walkthrough style
 
-Invoke the `anthropic-skills:walkthrough` skill (Skill tool) and follow its per-decision format
-and style for every decision below. If it is unavailable, use this fallback: one decision at a
-time; for each, what is decided and why it matters, the background needed, 2-4 options with
-trade-offs, reversibility, a recommendation; then ask with AskUserQuestion, recommended option
-first. This skill adds the scope, the decisions and the filing rules.
+Invoke the `anthropic-skills:walkthrough` skill (Skill tool) and follow its style (one decision
+at a time, neutral on options, AskUserQuestion with the recommended option first). If it is
+unavailable, follow those three points directly. The per-plan briefing and the per-question
+format are defined in Step 2 below and apply in both cases. This skill adds the scope, the
+decisions and the filing rules.
+
+The maintainer must be able to decide from the briefing alone, without opening the report. A
+short summary is not enough: the last walkthroughs showed that too little context makes a real
+decision impossible.
 
 ## Step 1: Collect
 
@@ -56,19 +60,38 @@ first. This skill adds the scope, the decisions and the filing rules.
 
 For each plan:
 
-1. **Outcome.** Summarize the plan in 3-5 lines (what, why, the agent's verdict and its key
-   argument, effort, risk). Then ask: **approve** / **approve with changes** / **defer** /
-   **reject** / **skip for now** (stays in the inbox). Recommend based on the report and the
-   drift found in step 1, not just the agent's verdict.
-2. **If approved:** walk through the open questions one by one (agent's recommendation as the
-   default option unless drift argues otherwise). Then ask about changes to scope if the
-   maintainer hinted at any, and about PR shape if the report leaves it open (separate PRs,
-   target branch `main` vs a backport to `release/0.12.x`).
-3. **If deferred:** ask for the unblock condition (concrete: "after `feat/read-atera` merges",
+1. **Briefing.** Give these parts, each as long as needed and no longer. Draw on the report
+   and, where the report is terse, on the code itself (the `insitupy` MCP tools or a targeted
+   read).
+   - **The problem:** what is wrong or missing today, with a concrete example (a call, an
+     output, a file) and who is affected. If the plan is a "don't do this" verdict, what the
+     backlog item asked for.
+   - **Background:** only the concepts needed to judge the plan (classes, formats, earlier
+     decisions from `planning/decisions.md`). Explain jargon outside spatial omics and Python
+     analysis briefly.
+   - **What the plan proposes:** the approach, the files and public API it touches, effort and
+     risk, and the alternatives the agent considered or rejected, including not doing it.
+     Present them as real options with trade-offs, not as a sales pitch for the plan.
+   - **Drift:** what changed since the plan was written (from step 1), or "none found".
+   - **Reversibility:** easy to undo later, or does it change public API, the storage format
+     or user data? Flag the irreversible parts.
+   - **Recommendation:** the outcome Claude would pick and why, in 1-2 sentences, plus when
+     another outcome would be better. Base it on the report and the drift, not just the
+     agent's verdict.
+2. **Outcome.** Ask: **approve** / **approve with changes** / **defer** / **reject** / **skip
+   for now** (stays in the inbox). Answer follow-up questions before moving on.
+3. **If approved:** walk through the open questions one by one. For each: what is decided and
+   why it matters, the background needed, 2-4 options with trade-offs, reversibility, and a
+   recommendation (the agent's, unless drift or the code argues otherwise). Then ask. After the
+   questions, ask about changes to scope if the maintainer hinted at any, and about PR shape if
+   the report leaves it open (separate PRs, target branch `main` vs a backport to
+   `release/0.12.x`). Do not ask for a due date; use the default in Step 3 unless the
+   maintainer names one.
+4. **If deferred:** ask for the unblock condition (concrete: "after `feat/read-atera` merges",
    "after the 2026-11-27 release", "when 10x ships X"). Open questions stay unanswered.
-4. **If rejected:** get a one-line reason, and ask whether the underlying backlog item goes too
+5. **If rejected:** get a one-line reason, and ask whether the underlying backlog item goes too
    (**drop the item**) or stays for later human work (**keep, not for the agent**).
-5. Partial outcomes are fine ("Part A approved, Part B deferred"). File the plan as approved and
+6. Partial outcomes are fine ("Part A approved, Part B deferred"). File the plan as approved and
    record the deferred part in the review section and as its own backlog line.
 
 ## Step 3: File the outcome (right after each plan, not batched at the end)
@@ -91,7 +114,19 @@ for moves. Do not reformat other content in these files.
      - Changes to scope: <...>        (only if any)
      - Deferred parts: <...>          (only if any)
      - Unblock condition: <...>       (deferred only)
+
+     - [ ] #task Implement agent plan: <plan title> #insitupy #agent-implement 📅 YYYY-MM-DD
      ```
+   - **Implementation task (approved and approved with changes only):** the last line above.
+     It keeps the plan on the Castalia Dashboard ("Agent plans" -> "To implement") after the
+     review task is ticked, so an interrupted session cannot lose an approved plan. Write it
+     with the rest of the filing, never batched at the end. Due date: the next Friday on or
+     after the review day (Thursday -> the next day, Friday -> the same day, Saturday to Monday
+     -> the following Friday), unless the maintainer named one. Compute it, do not count by
+     hand: `python -c "import datetime as d; t=d.date.today(); print(t+d.timedelta((4-t.weekday())%7))"`.
+     `/implement` and `/implement-insitupy-plans` tick this line when the plan moves to
+     `implemented/`. Deferred, rejected and skipped plans get no such task (a skipped plan keeps
+     its open review task).
    - Resolve any `JW:` annotations already in the report into this section (global convention).
 2. **Move** the plan folder (not the run summary):
    `Move-Item agent-plans/<YYMMDD>/<slug> agent-plans/<status>/<YYMMDD>-<slug>`.
@@ -116,7 +151,8 @@ for moves. Do not reformat other content in these files.
 
 ## Step 4: Summary
 
-1. Table: plan, outcome, one-line rationale, next action.
+1. Table: plan, outcome, one-line rationale, next action (with the implementation task's due
+   date for approved plans).
 2. The `/implement` commands for the approved plans, in a sensible order, each with its
    prerequisite (branch to start from, merge it waits for):
    `/implement @agent-plans/approved/<YYMMDD>-<slug>/report-<slug>.md`
