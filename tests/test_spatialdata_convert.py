@@ -114,6 +114,79 @@ class TestSegMaskValueColumn:
         assert "_insitupy_seg_mask_value" not in table.obs.columns
 
 
+# ── Cell table annotates the cell mask (TissUUmaps export fix) ─────────────────
+
+class TestCellTableAnnotation:
+    def test_table_annotates_cell_mask_when_boundaries_exist(self, tmp_path):
+        """TissUUmaps links tables only to labels: the table must annotate the mask,
+        with the real (non-contiguous) mask values as instance ids, and survive a disk
+        round trip without spatialdata warnings."""
+        import warnings
+
+        import numpy as np
+
+        xd = make_insitudata(n_cells=6, with_boundaries=True, contiguous_seg_mask_value=False)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            sdata = roundtrip_through_zarr(convert_to_spatialdata(xd), tmp_path, name="mask_link.zarr")
+        # unrelated zarr/anndata deprecation warnings are expected; annotation ones are not
+        annotation_warnings = [
+            str(w.message) for w in caught
+            if any(k in str(w.message).lower() for k in ("instance", "region", "annotat"))
+        ]
+        assert not annotation_warnings
+
+        table = sdata.tables["CELLS.main.table"]
+        attrs = table.uns["spatialdata_attrs"]
+        assert attrs["region"] == "CELLS.main.boundaries.cells"
+        assert attrs["region"] in sdata.labels
+        assert attrs["instance_key"] == "_insitupy_seg_mask_value"
+        assert attrs["region_key"] == "region"
+
+        raster = sdata.labels[attrs["region"]]
+        base = raster["scale0"]["image"] if hasattr(raster, "keys") else raster
+        raster_values = np.unique(np.asarray(base.values))
+        assert np.isin(table.obs["_insitupy_seg_mask_value"].to_numpy(), raster_values).all()
+        assert list(table.obs["cell_id"]) == list(table.obs_names)
+
+    def test_table_annotates_circles_without_boundaries(self):
+        sdata = convert_to_spatialdata(make_insitudata(n_cells=4))
+
+        attrs = sdata.tables["CELLS.main.table"].uns["spatialdata_attrs"]
+        assert attrs["region"] == "CELLS.main.circles"
+        assert attrs["instance_key"] == "cell_id"
+
+    def test_boundaries_without_raster_fall_back_to_circles(self):
+        """A BoundariesData without add_boundaries() exports no labels element, so the
+        table must link to the circles instead of raising or pointing at a missing mask."""
+        import numpy as np
+
+        from insitupy.containers.boundaries_data import BoundariesData
+        from insitupy.containers.cell_data import CellData
+
+        xd = make_insitudata(n_cells=4)
+        table = xd.cells["main"].table
+        empty = BoundariesData(cell_names=np.array(table.obs_names), seg_mask_value=np.arange(1, 5))
+        xd.cells.add_celldata(cd=CellData(table=table, boundaries=empty), key="raw", is_main=False)
+
+        sdata = convert_to_spatialdata(xd)
+
+        attrs = sdata.tables["CELLS.raw.table"].uns["spatialdata_attrs"]
+        assert attrs["region"] == "CELLS.raw.circles"
+        assert attrs["instance_key"] == "cell_id"
+        assert len(sdata.labels) == 0
+
+    def test_multi_sample_tables_annotate_their_own_mask(self):
+        exp = make_experiment(n_samples=2)
+        sdata = convert_to_spatialdata(exp)
+
+        for i in range(2):
+            attrs = sdata.tables[f"SAMPLE.sample_{i}..CELLS.main.table"].uns["spatialdata_attrs"]
+            assert attrs["region"] == f"SAMPLE.sample_{i}..CELLS.main.boundaries.cells"
+            assert attrs["region"] in sdata.labels
+            assert attrs["instance_key"] == "_insitupy_seg_mask_value"
+
+
 # ── Nucleus-to-cell mapping export (WP2) ───────────────────────────────────────
 
 class TestNucleusMapExport:
@@ -343,6 +416,50 @@ class TestExportSampleSubsetView:
 
         samples = sdata.attrs["insitupy_spatialdata_dialect"]["samples"]
         assert set(samples) == {"sample_0", "sample_1"}
+
+
+# ── Sparse X exported as CSC (TissUUmaps reads gene columns only from CSC) ─────
+
+def _x_encoding(store_path, table_key):
+    import zarr
+
+    return zarr.open_group(store_path, mode="r")[f"tables/{table_key}/X"].attrs["encoding-type"]
+
+
+class TestSparseXStoredAsCsc:
+    def test_cell_and_units_x_stored_as_csc_and_read_back_as_csr(self, tmp_path):
+        import numpy as np
+        from scipy import sparse
+
+        from insitupy.spatialdata import read_spatialdata
+
+        xd = make_insitudata(n_cells=6, with_boundaries=True)
+        cell_table = xd.cells["main"].table
+        cell_table.X = sparse.csr_matrix(cell_table.X)
+        expected_cells = cell_table.X.toarray()
+        su = make_units(["u0", "u1", "u2"], unit_type="niche", n_vars=3, seed=7)
+        su.table.X = sparse.csr_matrix(su.table.X)
+        xd.add_units(su)
+        expected_units = xd.units["niche"].table.X.toarray()
+
+        sdata = convert_to_spatialdata(xd)
+        sdata.write(tmp_path / "csc.zarr")
+
+        assert _x_encoding(tmp_path / "csc.zarr", "CELLS.main.table") == "csc_matrix"
+        assert _x_encoding(tmp_path / "csc.zarr", "UNITS.niche.table") == "csc_matrix"
+        assert cell_table.X.format == "csr"  # the user's table is not modified
+
+        read_back = read_spatialdata(tmp_path / "csc.zarr", strict=True, verbose=False)
+        x_cells = read_back.cells["main"].table.X
+        x_units = read_back.units["niche"].table.X
+        assert x_cells.format == "csr" and x_units.format == "csr"
+        np.testing.assert_array_equal(x_cells.toarray(), expected_cells)
+        np.testing.assert_array_equal(x_units.toarray(), expected_units)
+
+    def test_dense_x_stays_dense(self, tmp_path):
+        xd = make_insitudata(n_cells=4)
+        convert_to_spatialdata(xd).write(tmp_path / "dense.zarr")
+        assert _x_encoding(tmp_path / "dense.zarr", "CELLS.main.table") == "array"
 
 
 # ── default color for shapes without a color column ──────────────────────────
