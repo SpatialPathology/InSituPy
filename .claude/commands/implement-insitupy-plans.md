@@ -128,6 +128,9 @@ PowerShell for moves.
 
 - **Plan folder:** ready -> move `agent-plans/approved/<YYMMDD>-<slug>/` to
   `agent-plans/implemented/<YYMMDD>-<slug>/`. Partial or not ready -> leave it in `approved/`.
+- **Implementation task:** ready -> in the report's `## Review` section, tick the
+  `#agent-implement` task line (`- [ ]` -> `- [x]`, append ` ✅ YYYY-MM-DD` at the end of the
+  line). Partial or not ready -> leave it open (it keeps the plan on the Castalia Dashboard).
 - **`agent-plans/review-log.md`:** update the plan's row - outcome `implemented` (or `partial`:
   what is missing), date, branch, new location.
 - **`planning/backlog.md`:** mark or remove the completed item per the global CLAUDE.md; note
