@@ -14,6 +14,7 @@ from insitupy import InSituData
 from insitupy._exceptions import InvalidAteraDirectory
 from insitupy._io import _atera
 from insitupy._io._atera import (
+    _read_atera_transcripts_for_genes,
     _read_table_from_atera,
     _read_transcripts_from_atera,
 )
@@ -382,6 +383,186 @@ def test_azimuth_columns_and_ragged_string_chunks(tmp_path):
     assert isinstance(obs["azimuth_celltype_l1"].dtype, pd.CategoricalDtype)
     assert set(obs["azimuth_celltype_l1"].cat.categories) == {"T cell", "B cell"}
     assert pd.api.types.is_float_dtype(obs["azimuth_celltype_l1_score"])
+
+
+def _sorted_subset(df):
+    return df.sort_values(["feature_name", "x_location", "y_location", "z_location"]).reset_index(drop=True)
+
+
+def _present_genes(atera_dir, n=3):
+    """Names of the first ``n`` genes that have transcripts in the tiny bundle."""
+    tx = _read_transcripts_from_atera(atera_dir).compute()
+    return [str(g) for g in tx["feature_name"].astype(str).unique()[:n]], tx
+
+
+def test_transcript_genes_match_filtered_full_read(atera_dir):
+    genes, full = _present_genes(atera_dir)
+    xd = read_atera(atera_dir, transcript_genes=genes, verbose=False)
+    sub = xd.transcripts.compute()
+
+    expected = full[full["feature_name"].astype(str).isin(genes)]
+    assert 0 < len(sub) < len(full)
+    pd.testing.assert_frame_equal(_sorted_subset(sub), _sorted_subset(expected))
+    # categorical over all genes, so that subsets from different calls concatenate
+    assert list(sub["feature_name"].cat.categories) == list(full["feature_name"].cat.categories)
+    assert xd.metadata["method_params"]["transcript_genes"] == genes
+
+
+def _write_synthetic_transcripts(directory, chunk=7):
+    """Two tiles with gene-sorted rows; small chunks, gene ranges that cross chunk borders and
+    end in the trailing (ragged) chunk."""
+    rng = np.random.default_rng(1)
+    genes = [f"G{i}" for i in range(5)]
+    counts = {"0,0": [5, 0, 12, 3, 9], "1,0": [4, 8, 0, 10, 2]}
+    store_dir = directory / "tx.zarr"
+    root = zarr.open_group(store_dir, mode="w", zarr_format=2)
+    root.attrs["gene_names"] = genes
+    grid = root.create_group("grid")
+    grid.attrs["grid_keys"] = list(counts)
+    for key, cnt in counts.items():
+        n = sum(cnt)
+        tile = grid.create_group(key)
+        offsets = np.concatenate([[0], np.cumsum(cnt)]).astype(np.uint32)
+        data = {
+            "gene_offset": np.stack([offsets[:-1], offsets[1:]], axis=1),
+            "location": rng.random((n, 3), dtype=np.float32),
+            "quality_score": rng.random((n, 1)).astype(np.float16),
+            "codeword_identity": rng.integers(0, 50, (n, 1)).astype(np.uint32),
+            "cell_id": rng.integers(1, 9, (n, 2)).astype(np.uint32),
+            "overlaps_nucleus": rng.integers(0, 2, (n, 1)).astype(np.uint8),
+        }
+        for name, values in data.items():
+            arr = tile.create_array(name, shape=values.shape,
+                                    chunks=(min(chunk, values.shape[0]),) + values.shape[1:],
+                                    dtype=values.dtype)
+            arr[:] = values
+    with zipfile.ZipFile(directory / "transcripts.zarr.zip", "w") as zf:
+        for file in sorted(store_dir.rglob("*")):
+            if file.is_file():
+                zf.write(file, file.relative_to(store_dir).as_posix())
+    shutil.rmtree(store_dir)
+
+
+def test_transcript_genes_synthetic_two_tiles_edge_chunk(tmp_path):
+    _write_synthetic_transcripts(tmp_path)
+    full = _read_transcripts_from_atera(tmp_path).compute()
+    assert len(full) == 29 + 24
+
+    # G2 spans chunk borders, G4 of tile 0 ends in the trailing chunk, G1 is absent from tile 0
+    genes = ["G4", "G1", "G2"]
+    sub = _read_atera_transcripts_for_genes(tmp_path, genes)
+    # the eager helper returns object cell ids, dask turns them into strings
+    sub = sub.astype({"cell_id": full["cell_id"].dtype})
+    expected = full[full["feature_name"].astype(str).isin(genes)]
+    assert len(sub) == 9 + 2 + 8 + 12
+    pd.testing.assert_frame_equal(_sorted_subset(sub), _sorted_subset(expected))
+
+    # a duplicated gene is read once
+    twice = _read_atera_transcripts_for_genes(tmp_path, ["G3", "G3"])
+    assert len(twice) == 3 + 10
+
+
+def test_transcript_genes_without_hits_keeps_schema(atera_dir):
+    present, full = _present_genes(atera_dir, n=1000)
+    absent = [g for g in full["feature_name"].cat.categories if g not in present]
+    assert absent  # the tiny bundle lists genes without transcripts
+    sub = _read_atera_transcripts_for_genes(atera_dir, absent[:1])
+    assert len(sub) == 0
+    pd.testing.assert_series_equal(sub.astype({"cell_id": full["cell_id"].dtype}).dtypes, full.dtypes)
+
+
+def test_transcript_genes_unknown_gene_raises_with_close_matches(atera_dir):
+    genes, _ = _present_genes(atera_dir, n=1)
+    typo = genes[0][:-1] + "_"
+    with pytest.raises(KeyError, match=typo) as exc:
+        read_atera(atera_dir, transcript_genes=[genes[0], typo], verbose=False)
+    assert genes[0] in str(exc.value)  # close match is suggested
+
+
+def test_transcript_genes_empty_list_raises(atera_dir):
+    with pytest.raises(ValueError, match="empty"):
+        read_atera(atera_dir, transcript_genes=[], verbose=False)
+
+
+def test_transcript_genes_rejected_for_xenium_formatted_data():
+    xenium_dir = xenium_test_dataset_v4_nucex().path
+    with pytest.raises(ValueError, match="load_transcripts=True"):
+        read_atera(xenium_dir, transcript_genes=["ACTB"], verbose=False)
+
+
+def test_saveas_skips_gene_subset_transcripts(atera_dir, tmp_path):
+    genes, _ = _present_genes(atera_dir, n=2)
+    xd = read_atera(atera_dir, transcript_genes=genes, verbose=False)
+    out = tmp_path / "subset_project"
+    with pytest.warns(UserWarning, match="subset"):
+        xd.saveas(out, verbose=False)
+
+    # everything else is saved, the transcripts and the marker are not on disk
+    assert not (out / "transcripts").exists()
+    back = InSituData.read(out)
+    back.load_all()
+    assert back.transcripts is None
+    assert back.cells.table.n_obs == xd.cells.table.n_obs
+    assert "transcript_genes" not in back.metadata["method_params"]
+    # the object in memory is unchanged
+    assert xd.transcripts is not None
+    assert xd.metadata["method_params"]["transcript_genes"] == genes
+
+    # the marker leaves with the transcripts
+    del xd.transcripts
+    assert "transcript_genes" not in xd.metadata["method_params"]
+    out2 = tmp_path / "no_tx_project"
+    xd.saveas(out2, verbose=False)  # no warning, nothing to skip
+
+
+def test_gene_subset_marker_survives_crop(atera_dir, tmp_path):
+    genes, _ = _present_genes(atera_dir, n=2)
+    xd = read_atera(atera_dir, transcript_genes=genes, verbose=False)
+    cropped = xd.crop(xlim=(0, 1e6), ylim=(0, 1e6), inplace=False, verbose=False)
+    with pytest.warns(UserWarning, match="subset"):
+        cropped.saveas(tmp_path / "cropped_subset", verbose=False)
+
+
+def test_extract_gene_list_uses_known_categories_without_computing():
+    import dask
+    import dask.dataframe as dd
+
+    from insitupy.interactive._transcript_viewer import prepare_gene_colors as extract_gene_list_lazy
+
+    dtype = pd.CategoricalDtype(categories=["B", "A", "C"])
+    meta = pd.DataFrame({"feature_name": pd.Categorical([], dtype=dtype)})
+
+    def boom():
+        raise RuntimeError("partition must not be computed")
+
+    frame = dd.from_delayed([dask.delayed(boom)()], meta=meta)
+    genes, colors = extract_gene_list_lazy(frame)
+    assert genes == ["A", "B", "C"]
+    assert colors == {}
+
+
+def test_extract_gene_list_still_scans_non_categorical_frames():
+    import dask.dataframe as dd
+
+    from insitupy.interactive._transcript_viewer import prepare_gene_colors as extract_gene_list_lazy
+
+    frame = dd.from_pandas(pd.DataFrame({"feature_name": ["B", "A", "B"]}), npartitions=1)
+    genes, _ = extract_gene_list_lazy(frame)
+    assert genes == ["A", "B"]
+
+
+def test_extract_gene_list_scans_unknown_categoricals():
+    # dask gives unknown categoricals a sentinel category; it must not become the gene list
+    import dask.dataframe as dd
+
+    from insitupy.interactive._transcript_viewer import prepare_gene_colors as extract_gene_list_lazy
+
+    frame = dd.from_pandas(
+        pd.DataFrame({"feature_name": pd.Categorical(["B", "A", "B"])}), npartitions=1
+    )
+    frame = frame.assign(feature_name=frame["feature_name"].cat.as_unknown())
+    genes, _ = extract_gene_list_lazy(frame)
+    assert genes == ["A", "B"]
 
 
 def test_atera_test_dataset():

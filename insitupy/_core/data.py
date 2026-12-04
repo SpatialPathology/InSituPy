@@ -260,6 +260,9 @@ class InSituData:
         self._annotations = AnnotationsData()
         self._regions = RegionsData()
         self._transcripts = None
+        # genes if ``_transcripts`` holds only a gene subset (read_atera(transcript_genes=...));
+        # saveas() then skips the transcripts. Not stored on disk.
+        self._transcript_subset_genes: list[str] | None = None
 
         # other
         #self._viewer = None
@@ -2073,7 +2076,17 @@ class InSituData:
                 )
 
             # save transcripts
-            if self._transcripts is not None:
+            subset_genes = getattr(self, "_transcript_subset_genes", None)
+            if self._transcripts is not None and subset_genes:
+                warn(
+                    f"The transcripts are a subset of {len(subset_genes)} gene(s) "
+                    f"(read_atera(transcript_genes=...)) and are not saved, because the saved "
+                    f"project would hold an incomplete transcripts modality. Everything else is "
+                    f"saved. Read the bundle again with load_transcripts=True to save all transcripts.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            elif self._transcripts is not None:
                 transcripts = self._transcripts
                 _save_transcripts(
                     transcripts=transcripts,
@@ -2117,7 +2130,13 @@ class InSituData:
 
             # write Xeniumdata metadata to json file
             xd_metadata_path = staging / ISPY_METADATA_FILE
-            write_dict_to_json(dictionary=self._metadata, file=xd_metadata_path)
+            disk_metadata = self._metadata
+            if subset_genes:
+                # the transcripts were not written, so the subset marker has no meaning on disk
+                disk_metadata = {**self._metadata, "method_params": {
+                    k: v for k, v in self._metadata["method_params"].items() if k != "transcript_genes"
+                }}
+            write_dict_to_json(dictionary=disk_metadata, file=xd_metadata_path)
 
             if zip_output:
                 # Build the archive next to the target and move it into place only once it
@@ -2927,6 +2946,10 @@ class InSituData:
             if current is None:
                 return False
         setattr(self, attr, factory() if factory is not None else None)
+        if modality == "transcripts" and getattr(self, "_transcript_subset_genes", None):
+            # the subset is gone, so is its marker
+            self._transcript_subset_genes = None
+            self._metadata.get("method_params", {}).pop("transcript_genes", None)
         if verbose:
             logger.info("Cleared modality '%s'.", modality)
         return True

@@ -20,6 +20,7 @@ from insitupy._io._atera import (
     ATERA_CELLS_FILE,
     ATERA_METADATA_FILE,
     ATERA_MORPHOLOGY_DIR,
+    _read_atera_transcripts_for_genes,
     _read_pixel_size_from_ome,
     _read_table_from_atera,
     _read_transcripts_from_atera,
@@ -372,6 +373,7 @@ def read_atera(
     load_background_images: bool = False,
     load_transcripts: bool = False,
     transcript_mode: Literal["pandas", "dask"] = "dask",
+    transcript_genes: list[str] | None = None,
     dataset_name: str | None = None,
     sample_name: str | None = None,
     verbose: bool = True,
@@ -398,6 +400,10 @@ def read_atera(
         transcript_mode (Literal["pandas", "dask"], optional): Mode to load transcript data. Defaults to "dask".
             - "pandas": Computes all transcripts into memory.
             - "dask": Keeps the transcripts as a lazy Dask DataFrame.
+        transcript_genes (list[str], optional): Load only the transcripts of these genes into
+            :attr:`InSituData.transcripts` (implies ``load_transcripts=True``; ``transcript_mode`` is
+            ignored because the subset is read eagerly). Much cheaper than the full read on
+            whole-transcriptome bundles, see Notes. Defaults to None (no subset).
         dataset_name (str, optional): Name for the overarching dataset/slide. Defaults to None, which
             uses ``slide_id`` from the Atera metadata. A value passed here takes precedence.
         sample_name (str, optional): Name for the individual sample/region. Defaults to None, which
@@ -412,10 +418,24 @@ def read_atera(
         FileNotFoundError: If the specified directory does not exist.
         NotADirectoryError: If the path is not a directory.
         InvalidAteraDirectory: If required Atera files are missing.
-        ValueError: If an invalid value is provided for ``transcript_mode``, or if the cell ids of the
+        ValueError: If an invalid value is provided for ``transcript_mode``, if ``transcript_genes`` is
+            empty or is used with Xenium-formatted preproduction data, or if the cell ids of the
             cell table and the segmentation do not match.
+        KeyError: If a gene in ``transcript_genes`` is not in the bundle (the message lists close matches).
 
     Notes:
+        - ``transcript_genes`` reads only the rows of the requested genes. Inside
+          ``transcripts.zarr.zip`` the rows of each spatial tile are sorted by gene and an offset
+          table gives the row range of each gene, so only the overlapping zarr chunks are decoded.
+          The result has the same columns and dtypes as the full read (``feature_name`` stays
+          categorical over all genes). The subset is recorded in
+          ``metadata["method_params"]["transcript_genes"]``. Because it is incomplete,
+          :meth:`InSituData.saveas` warns and does not write the transcripts of such an object (all
+          other modalities are saved). The marker survives :meth:`InSituData.crop` and replacing
+          ``xd.transcripts``; it is removed by ``del xd.transcripts``. After ``saveas()`` the object
+          is linked to the new project, which has no transcripts; a later in-place
+          :meth:`InSituData.save` never writes transcripts (for any object), so the subset is not
+          saved there either.
         - The cell table contains only "Gene Expression" features (as in :func:`read_xenium`). The
           count matrix is loaded into memory. 10x's clusterings, cell type annotations and
           embeddings (``X_umap``, ``X_pca``) are kept. This includes the Azimuth cell type
@@ -442,11 +462,24 @@ def read_atera(
     if transcript_mode not in ("pandas", "dask"):
         raise ValueError(f"Invalid value for `transcript_mode`: {transcript_mode}")
 
+    if transcript_genes is not None:
+        if isinstance(transcript_genes, str):
+            transcript_genes = [transcript_genes]
+        transcript_genes = list(dict.fromkeys(str(g) for g in transcript_genes))
+        if not transcript_genes:
+            raise ValueError("`transcript_genes` is empty. Pass at least one gene or None.")
+
     # Format detection. Preproduction Atera data was converted to the Xenium output format, which
     # also has cells.zarr.zip and cell_feature_matrix.zarr.zip, so those files cannot tell the two
     # apart. Atera-specific markers are experiment.spatial and the morphology_2d/ directory.
     has_atera_markers = (path / ATERA_METADATA_FILE).exists() or (path / ATERA_MORPHOLOGY_DIR).is_dir()
     if (path / "experiment.xenium").exists() and not has_atera_markers:
+        if transcript_genes is not None:
+            raise ValueError(
+                "`transcript_genes` is not supported for Xenium-formatted (preproduction) Atera "
+                "data: its transcripts are not stored in gene-sorted tiles. Use "
+                "`load_transcripts=True` for the full (lazy) read and filter by gene."
+            )
         if verbose:
             logger.info("Xenium-formatted (preproduction) Atera data detected. Reading with read_xenium...")
         # read_xenium always attaches the transcripts (lazily in dask mode); keep them lazy and drop
@@ -528,7 +561,14 @@ def read_atera(
     )
 
     # LOAD TRANSCRIPTS
-    if load_transcripts:
+    if transcript_genes is not None:
+        if verbose:
+            logger.info("Loading transcripts of %d gene(s)...", len(transcript_genes))
+        data.transcripts = _read_atera_transcripts_for_genes(path, transcript_genes)
+        # marker: the object holds a gene subset; saveas() skips the transcripts modality
+        data._transcript_subset_genes = list(transcript_genes)
+        data._metadata["method_params"]["transcript_genes"] = list(transcript_genes)
+    elif load_transcripts:
         if verbose:
             logger.info("Loading transcripts...")
         transcripts = _read_transcripts_from_atera(path)
