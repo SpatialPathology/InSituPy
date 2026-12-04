@@ -67,6 +67,25 @@ def test_load_all_verbose_still_warns_about_missing_modalities(saved_project_pat
         xd.load_all(verbose=True)
 
 
+@pytest.mark.parametrize(
+    "method",
+    ["load_all", "load_annotations", "load_cells", "load_images", "load_regions", "load_transcripts", "load_units"],
+)
+def test_experiment_loaders_stay_quiet_about_missing_modalities(tmp_path, method):
+    # experiment loads loop over samples; a sample without a modality is not worth a warning each
+    from insitupy.experiment.data import InSituExperiment
+
+    exp = InSituExperiment()
+    for i in range(2):
+        exp.add(_make_xd_with_boundaries(i))
+    exp.saveas(tmp_path / "exp")
+    exp = InSituExperiment.read(tmp_path / "exp")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ModalityNotFoundWarning)
+        getattr(exp, method)()
+
+
 def test_save_to_new_path_forwards_verbose(tmp_path, caplog):
     # U-B17: save(path, verbose=False) used to let saveas() log at its default verbose=True
     xd = _make_xd_with_boundaries(1)
