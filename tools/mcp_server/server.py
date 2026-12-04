@@ -813,7 +813,7 @@ def get_plotting_api() -> str:
     except Exception as exc:
         lines.append(f"(Could not introspect plotting module: {exc})")
 
-    return _truncate("\n".join(lines), 10000)
+    return _truncate("\n".join(lines), 12000)
 
 
 @mcp.tool()
