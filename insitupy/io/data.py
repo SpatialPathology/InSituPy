@@ -432,7 +432,10 @@ def read_atera(
           ``metadata["method_params"]["transcript_genes"]``. Because it is incomplete,
           :meth:`InSituData.saveas` warns and does not write the transcripts of such an object (all
           other modalities are saved). The marker survives :meth:`InSituData.crop` and replacing
-          ``xd.transcripts``; it is removed by ``del xd.transcripts``.
+          ``xd.transcripts``; it is removed by ``del xd.transcripts``. After ``saveas()`` the object
+          is linked to the new project, which has no transcripts; a later in-place
+          :meth:`InSituData.save` never writes transcripts (for any object), so the subset is not
+          saved there either.
         - The cell table contains only "Gene Expression" features (as in :func:`read_xenium`). The
           count matrix is loaded into memory. 10x's clusterings, cell type annotations and
           embeddings (``X_umap``, ``X_pca``) are kept. This includes the Azimuth cell type
