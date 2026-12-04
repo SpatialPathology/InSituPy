@@ -551,6 +551,20 @@ def test_extract_gene_list_still_scans_non_categorical_frames():
     assert genes == ["A", "B"]
 
 
+def test_extract_gene_list_scans_unknown_categoricals():
+    # dask gives unknown categoricals a sentinel category; it must not become the gene list
+    import dask.dataframe as dd
+
+    from insitupy.interactive._transcript_viewer import prepare_gene_colors as extract_gene_list_lazy
+
+    frame = dd.from_pandas(
+        pd.DataFrame({"feature_name": pd.Categorical(["B", "A", "B"])}), npartitions=1
+    )
+    frame = frame.assign(feature_name=frame["feature_name"].cat.as_unknown())
+    genes, _ = extract_gene_list_lazy(frame)
+    assert genes == ["A", "B"]
+
+
 def test_atera_test_dataset():
     data = atera_test_dataset()
     assert isinstance(data, InSituData)

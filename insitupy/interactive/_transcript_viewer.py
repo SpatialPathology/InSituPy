@@ -175,8 +175,12 @@ def prepare_gene_colors(
     if config is None:
         config = TranscriptViewerConfig()
 
-    dtype = dask_df[config.gene_column].dtype
-    if isinstance(dtype, pd.CategoricalDtype) and dtype.categories is not None:
+    from dask.dataframe.utils import has_known_categories
+
+    gene_series = dask_df[config.gene_column]
+    dtype = gene_series.dtype
+    # dask marks unknown categories with a sentinel category; those still need the scan
+    if isinstance(dtype, pd.CategoricalDtype) and has_known_categories(gene_series):
         # known categories (e.g. Atera frames): no scan of the transcripts needed
         logger.info("Using the known categories of '%s' as gene list...", config.gene_column)
         genes_raw = dtype.categories.tolist()
