@@ -3083,16 +3083,16 @@ class InSituExperiment:
         summary.emit()
 
     def load_annotations(self):
-        """Load annotations for all datasets."""
+        """Load annotations for all datasets (samples without annotations are skipped quietly)."""
         for xd in tqdm(self._data):
-            xd.load_annotations()
+            xd.load_annotations(_quiet_missing=True)
 
     def load_cells(self):
         """Load cells for all datasets."""
         summary = _StaleNucleusMapSummary()
         for xd in tqdm(self._data):
             with summary.watch():
-                xd.load_cells()
+                xd.load_cells(_quiet_missing=True)
         summary.emit()
 
     def load_images(self,
@@ -3106,13 +3106,14 @@ class InSituExperiment:
             xd.load_images(
                 names=names,
                 overwrite=overwrite,
-                verbose=verbose
+                verbose=verbose,
+                _quiet_missing=True,
                 )
 
     def load_regions(self):
-        """Load regions for all datasets."""
+        """Load regions for all datasets (samples without regions are skipped quietly)."""
         for xd in tqdm(self._data):
-            xd.load_regions()
+            xd.load_regions(_quiet_missing=True)
 
     def load_transcripts(self,
                         transcript_filename: str = "transcripts.parquet"
@@ -3132,7 +3133,7 @@ class InSituExperiment:
                 stacklevel=2,
             )
         for xd in tqdm(self._data):
-            xd.load_transcripts()
+            xd.load_transcripts(_quiet_missing=True)
 
     @with_insitupy_style
     def plot_embedding(

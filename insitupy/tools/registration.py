@@ -170,7 +170,7 @@ def register_images(
             If False, skip routine QC file generation to speed up processing. Defaults to False.
         rank_matches_for_qc (bool, optional): If True, apply additional QC ranking before
             plotting matches. If False, keep original match order from feature extraction.
-            Defaults to False.
+            Defaults to True.
         identifier (Optional[str], optional): An identifier string printed as a header to distinguish
             output when running in a loop. Defaults to None (auto-generated from slide/sample ID).
         force_failure_qc (bool, optional): If True, simulate a "not enough matches" failure even when
