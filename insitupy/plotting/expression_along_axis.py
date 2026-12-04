@@ -1,3 +1,4 @@
+import functools
 import logging
 import os
 import textwrap
@@ -15,6 +16,10 @@ from scipy.sparse import issparse
 from sklearn.preprocessing import MinMaxScaler
 
 from insitupy._constants import DEFAULT_CATEGORICAL_CMAP, _init_mpl_fontsize
+from insitupy._core.data import InSituData
+from insitupy._exceptions import InSituPyDeprecationWarning
+from insitupy.containers._utils import _get_cell_layer
+from insitupy.experiment.data import InSituExperiment
 from insitupy.plotting.save import save_and_show_figure
 from insitupy.utils._regression import smooth_fit
 from insitupy.utils.utils import (
@@ -23,9 +28,48 @@ from insitupy.utils.utils import (
 
 logger = logging.getLogger(__name__)
 
+# Defaults for the LOESS fit in `cell_expression_along_axis`. The analytic LOESS standard error
+# scales badly with the number of cells (about 10 s for 20k cells, native crash for 100k), the
+# bootstrap standard error takes below 1 s for 20k and a few seconds for 100k cells.
+_FIT_DEFAULTS = {"loess_bootstrap": True, "K": 100, "nsteps": 100}
 
+
+def _accept_adata_alias(func):
+    """Keep the former keyword `adata` working as an alias of `data` (deprecated, removed in 0.14)."""
+    @functools.wraps(func)
+    def wrapper(*args, adata=None, **kwargs):
+        if adata is not None:
+            if args or "data" in kwargs:
+                raise TypeError(f"{func.__name__}() got both `data` and the deprecated `adata`. Use `data` only.")
+            warnings.warn(
+                f"The `adata` argument of `{func.__name__}` is deprecated and will be removed in "
+                "InSituPy 0.14. Pass the object as `data` (first argument) instead.",
+                InSituPyDeprecationWarning, stacklevel=2,
+            )
+            kwargs["data"] = adata
+        return func(*args, **kwargs)
+    return wrapper
+
+
+def _resolve_adata(data, cells_layer: str | None) -> AnnData:
+    """Return the AnnData table to plot from an `InSituData` or `AnnData` input."""
+    if isinstance(data, InSituExperiment):
+        raise NotImplementedError(
+            "Along-axis plots do not support `InSituExperiment` yet (see GitHub issue #342). "
+            "Pass a single `InSituData` object, e.g. `experiment.data[0]`."
+        )
+    if isinstance(data, InSituData):
+        return _get_cell_layer(data.cells, cells_layer).table
+    if isinstance(data, AnnData):
+        if cells_layer is not None:
+            raise ValueError("`cells_layer` can only be used with an `InSituData` input, not with an `AnnData` object.")
+        return data
+    raise TypeError(f"Expected `InSituData` or `AnnData`, got {type(data).__name__}.")
+
+
+@_accept_adata_alias
 def cell_expression_along_axis(
-    adata,
+    data: InSituData | AnnData,
     axis,
     genes: list[str],
     cell_type_column: str,
@@ -44,7 +88,11 @@ def cell_expression_along_axis(
     scatter_size: Number = 1,
     wspace: Number = 0.15,
     hspace: Number = 0.25,
-    font_scale_factor: Number = 1
+    font_scale_factor: Number = 1,
+    *,
+    cells_layer: str | None = None,
+    layer: str | None = None,
+    fit_kwargs: dict | None = None,
 ):
 
     """
@@ -53,13 +101,18 @@ def cell_expression_along_axis(
     This function visualizes gene expression for one or more genes along a continuous axis
     (e.g., pseudotime, spatial coordinate) for a specified cell type or group of cell types.
     It generates a grid of subplots with scatter plots, optional LOESS regression fits, and
-    marginal KDE plots for both the axis and gene expression distributions.
+    marginal KDE plots for both the axis and gene expression distributions. Expression values
+    are min-max scaled to the range 0-1 per gene.
+
+    The former keyword argument `adata` is deprecated and will be removed in InSituPy 0.14. Pass
+    the object as `data` instead.
 
     Args:
-        adata: AnnData object containing single-cell data.
-        axis: Key in `adata.obs` or a tuple (obsm key, column key) to use for the x-axis.
+        data: `InSituData` object (the table of `cells_layer` is used) or `AnnData` object
+            containing single-cell data. `InSituExperiment` objects are not supported yet.
+        axis: Key in the cell table `.obs` or a tuple (obsm key, column key) to use for the x-axis.
         genes (List[str]): List of gene names to plot.
-        cell_type_column: Column in `adata.obs` with cell type annotations.
+        cell_type_column: Column in the cell table `.obs` with cell type annotations.
         cell_type (Union[str, List[str]]): Cell type(s) to include in the plot.
         xlim (Tuple[Union[int, float], Union[int, float]], optional): X-axis limits. Defaults to (0, np.inf).
         min_expression (Union[int, float], optional): Minimum expression threshold. Defaults to 0.
@@ -76,11 +129,22 @@ def cell_expression_along_axis(
         wspace (Number, optional): Horizontal spacing between subplots. Defaults to 0.15.
         hspace (Number, optional): Vertical spacing between subplot rows. Defaults to 0.25.
         font_scale_factor (Number, optional): Scaling factor for font sizes. Defaults to 1.
+        cells_layer: Name of the cell layer to use if `data` is an `InSituData` object. If None, the
+            main layer is used. Must be None for `AnnData` input.
+        layer: Key in `.layers` of the cell table to read expression values from. If None, `.X` is used.
+        fit_kwargs: Options forwarded to :func:`insitupy.utils._regression.smooth_fit` when
+            `fit_reg=True`, overriding the defaults `{"loess_bootstrap": True, "K": 100, "nsteps": 100}`.
+            The default bootstrap standard error keeps the fit fast for many cells (the analytic
+            standard error, `{"loess_bootstrap": False}`, takes about 10 s for 20k cells and
+            fails for 100k cells). Useful keys: `K` (number of bootstrap cycles), `nsteps`
+            (number of prediction points), `stderr=False` (no confidence band, fastest),
+            `loess_bootstrap=False` (analytic standard error, slow for many cells).
 
     Returns:
         None: Displays and/or saves the generated figure.
     """
-
+    adata = _resolve_adata(data, cells_layer)
+    fit_opts = {**_FIT_DEFAULTS, **(fit_kwargs or {})}
 
     # reset matplotlib settings
     _init_mpl_fontsize(scale_factor=font_scale_factor)
@@ -97,6 +161,7 @@ def cell_expression_along_axis(
         genes=genes,
         min_expression=min_expression,
         xlim=xlim,
+        layer=layer,
     )
 
     # Check if data is empty after selection
@@ -155,7 +220,7 @@ def cell_expression_along_axis(
 
         # set ylabel in the first column
         if col == 0 and row != 0:
-            axes[row, col].set_ylabel("Gene expression")
+            axes[row, col].set_ylabel("Scaled expression")
 
         # select data for current gene
         data_for_one_gene = data_for_one_celltype[[gene]].copy()
@@ -194,7 +259,7 @@ def cell_expression_along_axis(
                     res = smooth_fit(
                     xs=axis_values,
                     ys=expr_values, # make sure there are no NaN in the data
-                    loess_bootstrap=False, nsteps=100
+                    **fit_opts
                     )
                 except ValueError as e:
                     logger.warning(f"A ValueError occurred during loess regression: {e}")
@@ -208,13 +273,15 @@ def cell_expression_along_axis(
                             color='royalblue', linewidth=3,
                             #label=reg_label
                             )
-                axes[row, col].fill_between(res["x"],
-                                    res["conf_lower"],
-                                    res["conf_upper"],
-                                    color='royalblue',
-                                    alpha=0.2,
-                                    #label='95% CI of Loess Regression'
-                                    )
+                if res["conf_lower"].notna().any():
+                    # no band if the standard error was switched off via `fit_kwargs`
+                    axes[row, col].fill_between(res["x"],
+                                        res["conf_lower"],
+                                        res["conf_upper"],
+                                        color='royalblue',
+                                        alpha=0.2,
+                                        #label='95% CI of Loess Regression'
+                                        )
 
 
         # Histogram for the gene expression
@@ -264,7 +331,8 @@ def _select_data(
     min_expression: Number = None,
     sort: bool = True,
     minmax_scale: bool = True,
-    verbose: bool = False
+    verbose: bool = False,
+    layer: str | None = None,
 ):
     # make sure genes is a list
     genes = convert_to_list(genes)
@@ -298,10 +366,17 @@ def _select_data(
         (selected_data["axis"] <= xlim[1])
         ]
 
+    if layer is None:
+        matrix = adata.X
+    elif layer in adata.layers:
+        matrix = adata.layers[layer]
+    else:
+        raise KeyError(f"Layer '{layer}' not found in the cell table. Available layers: {list(adata.layers.keys())}")
+
     for i, gene in enumerate(genes):
         # Add gene expression information
         gene_loc = adata.var_names.get_loc(gene)
-        expr = adata.X[:, gene_loc]
+        expr = matrix[:, gene_loc]
         if issparse(expr):
             expr = expr.toarray()
         expr = pd.Series(np.asarray(expr).flatten(), index=adata.obs_names)
@@ -455,8 +530,9 @@ def _bin_qc_plot(
     plt.tight_layout()
     plt.show()
 
+@_accept_adata_alias
 def cell_abundance_along_axis(
-    adata: AnnData,
+    data: InSituData | AnnData,
     axis: str | tuple[str, str],
     groupby: str | None = None,
     xlim: tuple = (0, np.inf),
@@ -467,7 +543,9 @@ def cell_abundance_along_axis(
     multiple: Literal["layer", "dodge", "stack", "fill"] = "stack",
     histplot_element: Literal["bars", "step", "poly"] = "bars",
     kde: bool = False,
-    verbose: bool = True
+    verbose: bool = True,
+    *,
+    cells_layer: str | None = None,
     ):
 
     """
@@ -477,11 +555,15 @@ def cell_abundance_along_axis(
     (e.g., pseudotime, spatial coordinate) using histograms or KDE plots. It supports
     grouping by a categorical variable and allows customization of the histogram style.
 
+    The former keyword argument `adata` is deprecated and will be removed in InSituPy 0.14. Pass
+    the object as `data` instead.
+
     Args:
-        adata (AnnData): AnnData object containing single-cell data.
-        axis (Union[str, Tuple[str, str]]): Key for the x-axis. Can be a column in `adata.obs`
-            or a tuple (obsm_key, obsm_col) for accessing values from `adata.obsm`.
-        groupby (Optional[str], optional): Column in `adata.obs` to group cells by. Defaults to None.
+        data (InSituData | AnnData): `InSituData` object (the table of `cells_layer` is used) or
+            `AnnData` object containing single-cell data. `InSituExperiment` objects are not supported yet.
+        axis (Union[str, Tuple[str, str]]): Key for the x-axis. Can be a column in the cell table `.obs`
+            or a tuple (obsm_key, obsm_col) for accessing values from the cell table `.obsm`.
+        groupby (Optional[str], optional): Column in the cell table `.obs` to group cells by. Defaults to None.
         xlim (Tuple, optional): Range of x-axis values to include. Defaults to (0, np.inf).
         savepath (Optional[os.PathLike], optional): Path to save the figure. If None, the figure is not saved.
         figsize (Tuple, optional): Size of the figure in inches. Defaults to (8, 6).
@@ -491,11 +573,13 @@ def cell_abundance_along_axis(
         histplot_element (Literal["bars", "step", "poly"], optional): Style of histogram elements. Defaults to "bars".
         kde (bool, optional): If True, plots KDE instead of histogram. Defaults to False.
         verbose (bool, optional): If True, prints progress messages. Defaults to True.
+        cells_layer: Name of the cell layer to use if `data` is an `InSituData` object. If None, the
+            main layer is used. Must be None for `AnnData` input.
 
     Returns:
         None: Displays and/or saves the generated plot.
     """
-
+    adata = _resolve_adata(data, cells_layer)
 
     # check type of obs_val
     adata_obs = adata.obs.copy()
