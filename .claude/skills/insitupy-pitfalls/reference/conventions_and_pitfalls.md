@@ -189,11 +189,14 @@ Verified against `release/0.12.x`. These are shapes that look one way and behave
   categorical column per key (`"unassigned"` where no polygon contains the cell). Pass
   `add_to_obs=True` to instead merge an `"annotations-{key}"` / `"regions-{key}"` column into
   `.obs`. `add_masks=True` only applies with `add_to_obs=True` and raises otherwise.
-- **`images["missing_key"]` returns `None`, not a `KeyError`.** `ImageData.__getitem__` is a
-  `dict.get`. Check membership explicitly before assuming an image is present.
-- **`add_celldata(cd, key)` does not promote the layer to main.** `is_main` defaults to `False`,
-  so the first layer you add is not automatically the main layer. Pass `is_main=True` (or call
-  `set_main(key)` afterward). Note `set_main` silently no-ops on an unknown key (see above).
+- **`images["missing_key"]` raises `KeyError` (0.12.3+; older versions returned `None`).** The
+  error lists the available names. Test with `"name" in data.images` instead of comparing the
+  result with `None`.
+- **`add_celldata(cd, key)` makes the first layer main (0.12.3+; older versions never did).**
+  `is_main=None` is the default: the layer becomes main only if the object is empty. Pass
+  `is_main=False` to keep a first layer non-main; then `cells.table` / `.boundaries` raise
+  `ValueError` until you call `set_main(key)`. Note `set_main` silently no-ops on an unknown key
+  (see above). `MultiSpatialUnitsData.add_units` follows the same rule.
 - **A non-inplace `crop()` returns a detached object with `uid = None`.** It belongs to no
   experiment; persist it standalone with `cropped.saveas(path)` before `save()` can be used, and
   `exp.add(cropped)` mints a fresh uid. (`copy()` and `crop(inplace=True)` keep the uid.)
