@@ -24,6 +24,7 @@ import logging
 from typing import TYPE_CHECKING, Literal, Optional, Union
 
 import numpy as np
+import pandas as pd
 
 from insitupy._constants import WITH_NAPARI
 from insitupy.palettes import (
@@ -174,9 +175,15 @@ def prepare_gene_colors(
     if config is None:
         config = TranscriptViewerConfig()
 
-    # Only compute unique gene names
-    logger.info("Extracting unique gene names from Dask DataFrame...")
-    genes_raw = dask_df[config.gene_column].unique().compute().tolist()
+    dtype = dask_df[config.gene_column].dtype
+    if isinstance(dtype, pd.CategoricalDtype) and dtype.categories is not None:
+        # known categories (e.g. Atera frames): no scan of the transcripts needed
+        logger.info("Using the known categories of '%s' as gene list...", config.gene_column)
+        genes_raw = dtype.categories.tolist()
+    else:
+        # Only compute unique gene names
+        logger.info("Extracting unique gene names from Dask DataFrame...")
+        genes_raw = dask_df[config.gene_column].unique().compute().tolist()
     genes = sorted({_normalize_gene_name(gene) for gene in genes_raw})
     n_genes = len(genes)
     logger.info("Found %d unique genes", n_genes)

@@ -165,6 +165,21 @@ def _read_transcript_tile(
     # rows of a tile are sorted by gene and gene_offset[g] = [start, end) gives the rows of gene g
     gene_codes = np.searchsorted(gene_offset[:, 1].astype(np.int64), np.arange(start, stop), side="right")
 
+    return _build_transcript_frame(
+        location, gene_codes, quality_score, overlaps_nucleus, cell_id, codeword_index, feature_dtype
+    )
+
+
+def _build_transcript_frame(
+    location,
+    gene_codes,
+    quality_score,
+    overlaps_nucleus,
+    cell_id,
+    codeword_index,
+    feature_dtype: pd.CategoricalDtype,
+) -> pd.DataFrame:
+    """Assemble transcript rows into a DataFrame with Xenium column names and dtypes."""
     return pd.DataFrame({
         "x_location": location[:, 0].astype(np.float32),
         "y_location": location[:, 1].astype(np.float32),
@@ -175,6 +190,75 @@ def _read_transcript_tile(
         "cell_id": _encode_xenium_cell_ids(cell_id),
         "codeword_index": codeword_index.ravel().astype(np.uint32),
     })
+
+
+def _read_atera_transcripts_for_genes(path: str | os.PathLike | Path, genes: list[str]) -> pd.DataFrame:
+    """Read only the transcripts of ``genes`` from ``transcripts.zarr.zip`` (eager).
+
+    Rows of each ``grid/<tile>`` are sorted by gene and ``gene_offset[g] = [start, end)`` gives the
+    rows of gene ``g``, so each gene is read as one slice per array and only the overlapping zarr
+    chunks are decoded. Columns and dtypes equal those of :func:`_read_transcripts_from_atera`
+    (``feature_name`` is categorical over *all* gene names).
+
+    Raises:
+        KeyError: If a gene is not in the bundle (the message lists close matches).
+    """
+    import difflib
+
+    transcripts_file = Path(path) / ATERA_TRANSCRIPTS_FILE
+    store = _get_zarr_store(transcripts_file, mode="r", zipped=True)
+    try:
+        root = zarr.open_group(store, mode="r")
+        if "gene_names" not in root.attrs:
+            raise ValueError(f"'{ATERA_TRANSCRIPTS_FILE}' has no 'gene_names' attribute; cannot select genes.")
+        gene_names = [str(g) for g in root.attrs["gene_names"]]
+
+        # deduplicate, keep order
+        genes = list(dict.fromkeys(str(g) for g in genes))
+        index = {name: i for i, name in enumerate(gene_names)}
+        missing = [g for g in genes if g not in index]
+        if missing:
+            parts = []
+            for g in missing:
+                close = difflib.get_close_matches(g, gene_names, n=5, cutoff=0.6)
+                parts.append(f"'{g}'" + (f" (close matches: {close})" if close else ""))
+            raise KeyError(f"Gene(s) not found in the transcripts of '{path}': " + ", ".join(parts))
+        gene_idx = [index[g] for g in genes]
+
+        grid = root["grid"]
+        tile_keys = list(grid.attrs.get("grid_keys") or sorted(grid.group_keys()))
+        feature_dtype = pd.CategoricalDtype(categories=gene_names)
+
+        frames = []
+        for key in tile_keys:
+            tile = grid[key]
+            gene_offset = tile["gene_offset"][:]
+            for g in gene_idx:
+                start, stop = int(gene_offset[g, 0]), int(gene_offset[g, 1])
+                if stop <= start:
+                    continue
+                frames.append(_build_transcript_frame(
+                    tile["location"][start:stop],
+                    np.full(stop - start, g, dtype=np.int64),
+                    tile["quality_score"][start:stop],
+                    tile["overlaps_nucleus"][start:stop],
+                    tile["cell_id"][start:stop],
+                    tile["codeword_identity"][start:stop],
+                    feature_dtype,
+                ))
+        if not frames:
+            # no transcripts of these genes: empty frame with the right schema
+            key = tile_keys[0]
+            tile = grid[key]
+            frames.append(_build_transcript_frame(
+                tile["location"][0:0], np.zeros(0, dtype=np.int64), tile["quality_score"][0:0],
+                tile["overlaps_nucleus"][0:0], tile["cell_id"][0:0], tile["codeword_identity"][0:0],
+                feature_dtype,
+            ))
+    finally:
+        store.close()
+
+    return pd.concat(frames, ignore_index=True)
 
 
 def _read_transcripts_from_atera(path: str | os.PathLike | Path) -> dd.DataFrame:
