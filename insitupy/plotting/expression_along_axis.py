@@ -11,6 +11,7 @@ import pandas as pd
 import seaborn as sns
 from anndata import AnnData
 from matplotlib import pyplot as plt
+from scipy.sparse import issparse
 from sklearn.preprocessing import MinMaxScaler
 
 from insitupy._constants import DEFAULT_CATEGORICAL_CMAP, _init_mpl_fontsize
@@ -183,7 +184,7 @@ def cell_expression_along_axis(
         axes[row, col].scatter(
             x=axis_values,
             y=expr_values,
-            alpha=0.5, color='k', s=2
+            alpha=0.5, color='k', s=scatter_size
             )
 
         if fit_reg:
@@ -301,7 +302,9 @@ def _select_data(
         # Add gene expression information
         gene_loc = adata.var_names.get_loc(gene)
         expr = adata.X[:, gene_loc]
-        expr = pd.Series(expr.toarray().flatten(), index=adata.obs_names)
+        if issparse(expr):
+            expr = expr.toarray()
+        expr = pd.Series(np.asarray(expr).flatten(), index=adata.obs_names)
 
         if min_expression is not None:
             # mask values below the threshold with NaN
@@ -509,7 +512,7 @@ def cell_abundance_along_axis(
         raise ValueError(f"Invalid type for `axis`: {type(axis)}. Expected str or tuple.")
 
     # get data for plotting
-    data = adata_obs[[axis, groupby]].dropna()
+    data = adata_obs[[axis]].dropna() if groupby is None else adata_obs[[axis, groupby]].dropna()
 
     # remove zeros
     xlim_mask = (data[axis] > xlim[0]) & (data[axis] <= xlim[1])
@@ -524,7 +527,9 @@ def cell_abundance_along_axis(
 
     # get color palette
     color_key = f"{groupby}_colors"
-    if color_key in adata.uns:
+    if groupby is None:
+        colors = None
+    elif color_key in adata.uns:
         colors = adata.uns[color_key]
     else:
         colors = DEFAULT_CATEGORICAL_CMAP.colors
@@ -556,7 +561,8 @@ def cell_abundance_along_axis(
         plt.xlim(0, data[axis].max())
 
     # Move the legend outside of the plot
-    sns.move_legend(h, "upper left", bbox_to_anchor=(1, 1))
+    if groupby is not None:
+        sns.move_legend(h, "upper left", bbox_to_anchor=(1, 1))
 
     # save or show figure
     save_and_show_figure(savepath=savepath,
