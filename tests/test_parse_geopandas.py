@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 from geopandas import GeoDataFrame
 from shapely import Point
 from shapely.geometry import Polygon
@@ -89,3 +90,21 @@ def test_write_qupath_geojson_does_not_mutate_input(tmp_path):
 
     assert list(gdf.columns) == before_columns
     pd.testing.assert_series_equal(gdf.dtypes, before_dtypes)
+
+
+def test_missing_uid_column_raises_value_error_naming_it():
+    # U-B16: used to surface as a bare KeyError from set_index
+    gdf = GeoDataFrame({"name": ["a"], "geometry": [Point(0, 1)]})
+
+    with pytest.raises(ValueError, match="no 'id' column"):
+        parse_geopandas(gdf)
+
+
+def test_parse_geopandas_does_not_modify_input_gdf():
+    # U-B16 side fix: the "origin" column was written into the caller's GeoDataFrame
+    gdf = GeoDataFrame({"id": ["a"], "geometry": [Point(0, 1)]})
+
+    out = parse_geopandas(gdf)
+
+    assert "origin" not in gdf.columns
+    assert out["origin"].iloc[0] == "manual"
