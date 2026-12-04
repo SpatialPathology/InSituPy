@@ -85,7 +85,7 @@ def cell_expression_along_axis(
     dpi_save: int = 300,
     fig_height: Number = 4,
     fig_marginal_ratio: Number = 0.15,
-    scatter_size: Number = 1,
+    scatter_size: Number = 2,
     wspace: Number = 0.15,
     hspace: Number = 0.25,
     font_scale_factor: Number = 1,
@@ -125,7 +125,8 @@ def cell_expression_along_axis(
         dpi_save (int, optional): DPI for saved figure. Defaults to 300.
         fig_height (Number, optional): Height of each subplot row. Defaults to 4.
         fig_marginal_ratio (Number, optional): Ratio of marginal KDE height to main plot. Defaults to 0.15.
-        scatter_size (Number, optional): Size of scatter plot points. Defaults to 1.
+        scatter_size (Number, optional): Size of scatter plot points (matplotlib marker area in
+            points^2). Defaults to 2.
         wspace (Number, optional): Horizontal spacing between subplots. Defaults to 0.15.
         hspace (Number, optional): Vertical spacing between subplot rows. Defaults to 0.25.
         font_scale_factor (Number, optional): Scaling factor for font sizes. Defaults to 1.
