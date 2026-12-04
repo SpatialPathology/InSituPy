@@ -3179,23 +3179,8 @@ class InSituExperiment:
         for xd in tqdm(self._data):
             xd.load_units(_quiet_missing=True)
 
-    def load_transcripts(self,
-                        transcript_filename: str = "transcripts.parquet"
-                        ):
-        """Load transcripts for all datasets.
-
-        Args:
-            transcript_filename: Has no effect: the file is always
-                ``transcripts/transcripts.parquet`` of each project. Setting a
-                non-default value emits a ``UserWarning``.
-        """
-        if transcript_filename != "transcripts.parquet":
-            warnings.warn(
-                "`transcript_filename` has no effect: transcripts are always read from "
-                "'transcripts/transcripts.parquet' of each project.",
-                UserWarning,
-                stacklevel=2,
-            )
+    def load_transcripts(self):
+        """Load transcripts for all datasets."""
         for xd in tqdm(self._data):
             xd.load_transcripts(_quiet_missing=True)
 

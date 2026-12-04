@@ -91,25 +91,6 @@ class NoImageOverlapError(Exception):
         super().__init__(self.message)
 
 
-class InSituDataRepeatedCropError(Exception):
-    """Exception raised if it is attempted to crop a
-    InSituData object multiple times with the same cropping window.
-
-    Args:
-        xlim:
-            Limits on x-axis.
-        ylim:
-            Limits on y-axis.
-    """
-
-    def __init__(self, xlim, ylim):
-        self.xlim = xlim
-        self.ylim = ylim
-        self.message = f"\nInSituData object has been cropped with the same limits before:\n" \
-            f"xlim -> {xlim}\n" \
-            f"ylim -> {ylim}"
-        super().__init__(self.message)
-
 class InSituDataMissingObject(Exception):
     """Exception raised if a certain object is not available in the InSituData object.
     Maybe it has to be read first

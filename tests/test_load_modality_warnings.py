@@ -96,14 +96,9 @@ def test_save_to_new_path_forwards_verbose(tmp_path, caplog):
     assert not [r for r in caplog.records if r.name.startswith("insitupy")]
 
 
-def test_experiment_load_transcripts_warns_on_ignored_filename(tmp_path):
-    # U-B18: the parameter never had an effect
+def test_experiment_load_transcripts_has_no_filename_parameter():
+    # U-B18: the parameter never had an effect and is removed in 0.13
     from insitupy.experiment.data import InSituExperiment
 
-    exp = InSituExperiment()
-
-    with pytest.warns(UserWarning, match="transcript_filename"):
-        exp.load_transcripts(transcript_filename="other.parquet")
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        exp.load_transcripts()
+    with pytest.raises(TypeError):
+        InSituExperiment().load_transcripts(transcript_filename="other.parquet")
