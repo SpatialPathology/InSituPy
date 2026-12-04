@@ -25,7 +25,6 @@ from tqdm import tqdm
 
 from insitupy._constants import (
     DEFAULT_CATEGORICAL_CMAP,
-    LOAD_FUNCS,
     MODALITIES,
     MODALITIES_ABBR,
     with_insitupy_style,
@@ -3097,13 +3096,11 @@ class InSituExperiment:
         summary = _StaleNucleusMapSummary()
         for xd in tqdm(self._data):
             with summary.watch():
-                for f in LOAD_FUNCS:
-                    if skip is None or skip not in f:
-                        func = getattr(xd, f)
-                        try:
-                            func()
-                        except ModalityNotFoundError as err:
-                            logger.warning(str(err))
+                # InSituData.load_all keeps missing modalities quiet
+                try:
+                    xd.load_all(skip=skip)
+                except ModalityNotFoundError as err:
+                    logger.warning(str(err))
         summary.emit()
 
     def load_annotations(self):
@@ -3184,7 +3181,20 @@ class InSituExperiment:
     def load_transcripts(self,
                         transcript_filename: str = "transcripts.parquet"
                         ):
-        """Load transcripts for all datasets."""
+        """Load transcripts for all datasets.
+
+        Args:
+            transcript_filename: Has no effect: the file is always
+                ``transcripts/transcripts.parquet`` of each project. Setting a
+                non-default value emits a ``UserWarning``.
+        """
+        if transcript_filename != "transcripts.parquet":
+            warnings.warn(
+                "`transcript_filename` has no effect: transcripts are always read from "
+                "'transcripts/transcripts.parquet' of each project.",
+                UserWarning,
+                stacklevel=2,
+            )
         for xd in tqdm(self._data):
             xd.load_transcripts()
 

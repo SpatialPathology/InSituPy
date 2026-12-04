@@ -10,10 +10,44 @@ from ._module_aliases import register_module_aliases as _register_module_aliases
 from ._version import __author__, __email__, __version__
 from .experiment.data import InSituExperiment
 
-try:
-    from . import spatialdata
-except ImportError:
-    pass
+# Submodules that need an optional extra are imported on first attribute access, so a missing
+# extra gives an install hint instead of an AttributeError. They are deliberately not in
+# ``__all__``: ``from insitupy import *`` must keep working without the extras.
+_LAZY_SUBMODULES = {
+    "spatialdata": "pip install \"insitupy-spatial[spatialdata]\"",
+    "interactive": "pip install \"insitupy-spatial[viewer]\"",
+}
+
+
+def __getattr__(name: str):
+    if name in _LAZY_SUBMODULES:
+        import importlib
+
+        try:
+            module = importlib.import_module(f"{__name__}.{name}")
+        except ImportError as err:
+            # Only a missing third-party package is turned into an install hint; other
+            # ImportErrors are bugs and are passed on unchanged. InSituPy's own wrappers
+            # re-raise a plain ImportError, so look through the cause chain for the original.
+            missing = None
+            cause = err
+            while cause is not None:
+                if isinstance(cause, ImportError) and cause.name and cause.name.split(".")[0] != __name__:
+                    missing = cause.name.split(".")[0]
+                    break
+                cause = cause.__cause__ or cause.__context__
+            if missing is None:
+                raise
+            from ._exceptions import MissingPackageError
+            raise MissingPackageError(missing, _LAZY_SUBMODULES[name]) from err
+        globals()[name] = module
+        return module
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | set(_LAZY_SUBMODULES))
+
 
 __all__ = [
     "__version__",

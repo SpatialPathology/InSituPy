@@ -82,7 +82,9 @@ class ImageData(DeepCopyMixin):
         return len(self._data)
 
     def __getitem__(self, key):
-        return self._data.get(key)
+        if key not in self._data:
+            raise KeyError(f"Image '{key}' not found in ImageData. Available images: {self._names}")
+        return self._data[key]
 
     def __delitem__(self, key: str):
         """Remove an image by name using del syntax.

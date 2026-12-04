@@ -41,7 +41,6 @@ from insitupy._core._commit import (
 )
 from insitupy._exceptions import (
     InSituDataConstructorPathError,
-    InSituDataRepeatedCropError,
     ModalityNotFoundError,
     ModalityNotFoundWarning,
     NoImageOverlapError,
@@ -474,7 +473,7 @@ class InSituData:
     @images.setter
     def images(self, value):
         """Read-only; raises :exc:`AttributeError`."""
-        raise AttributeError("Cannot modify 'cells' attribute after initialization.")
+        raise AttributeError("Cannot modify 'images' attribute after initialization.")
 
     @images.deleter
     def images(self):
@@ -947,7 +946,7 @@ class InSituData:
         :meth:`~insitupy.containers.ImageData.crop`).
 
         Raises:
-            ValueError: If none of region_tuple, layer_name, or xlim/ylim are provided, or
+            ValueError: If neither region_tuple nor both xlim and ylim are provided, or
                 if the region contains no image, cells or transcripts.
         """
         # check if the changes are supposed to be made in place or not
@@ -964,7 +963,7 @@ class InSituData:
 
         if region_tuple is None:
             if xlim is None or ylim is None:
-                raise ValueError("If shape is None, both xlim and ylim must not be None.")
+                raise ValueError("If region_tuple is None, both xlim and ylim must be given.")
 
             # make sure there are no negative values in the limits
             xlim = tuple(np.clip(xlim, a_min=0, a_max=None))
@@ -996,15 +995,6 @@ class InSituData:
             # and negative values cause index wrap-around in numpy/dask slicing
             xlim = (max(0.0, minx), maxx)
             ylim = (max(0.0, miny), maxy)
-
-        try:
-            # if the object was previously cropped, check if the current window is identical with the previous one
-            if np.all([elem in _self.metadata["method_params"].keys() for elem in ["cropping_xlim", "cropping_ylim"]]):
-                # test whether the limits are identical
-                if (xlim == _self.metadata["method_params"]["cropping_xlim"]) & (ylim == _self.metadata["method_params"]["cropping_ylim"]):
-                    raise InSituDataRepeatedCropError(xlim, ylim)
-        except TypeError:
-            pass
 
         # record which omic modalities were loaded before cropping so we can
         # later distinguish "not loaded" from "loaded but nothing in region"
@@ -1386,15 +1376,21 @@ class InSituData:
 
         Calls every ``load_*`` method in sequence (cells, images, transcripts,
         annotations, regions, units).  Silently skips modalities that are not
-        stored on disk.
+        stored on disk (a missing modality is only reported with
+        ``verbose=True``, unlike a direct ``load_*`` call).
 
         Args:
             skip: Optional modality name to skip (e.g. ``"images"``).
                 Substring matching is used, so ``"image"`` also skips
                 ``"images"``. Defaults to ``None``.
-            verbose: If ``True``, log progress for each modality.
+            verbose: If ``True``, log progress for each modality and warn
+                about modalities that are not stored on disk.
                 Defaults to ``False``.
         """
+        if not self.from_insitudata:
+            NoProjectLoadWarning()
+            return
+
         # # extract read functions
         # read_funcs = [elem for elem in dir(self) if elem.startswith("load_")]
         # read_funcs = [elem for elem in read_funcs if elem not in ["load_all", "load_quicksave"]]
@@ -1402,23 +1398,21 @@ class InSituData:
             if skip is None or skip not in f:
                 func = getattr(self, f)
                 # try:
-                func(verbose=verbose)
+                func(verbose=verbose, _quiet_missing=True)
                 # except ModalityNotFoundError as err:
                 #     if verbose:
                 #         print(err)
 
-    def load_annotations(self, verbose: bool = False):
+    def load_annotations(self, verbose: bool = False, _quiet_missing: bool = False):
         """Load annotations from the project directory into :attr:`annotations`.
 
         Reads the committed annotations sub-folder (the one the project's
         ``.ispy`` file points to; the newest sub-folder by name only for
         stores without a pointer).  If no annotations are found on disk, a
-        warning is issued when ``verbose=True`` and the attribute remains
-        empty.
+        warning is issued and the attribute remains empty.
 
         Args:
-            verbose: If ``True``, log progress and emit a warning when no
-                annotations are found. Defaults to ``False``.
+            verbose: If ``True``, log progress. Defaults to ``False``.
 
         Raises:
             ProjectDivergedError: If the object was cropped in place after it was read.
@@ -1427,14 +1421,16 @@ class InSituData:
         if verbose:
             logger.info("Loading annotations...")
 
-        path = resolve_committed_dir(self.path, "annotations")
+        if self.from_insitudata:
+            path = resolve_committed_dir(self.path, "annotations")
 
-        if path is None:
-            if verbose:
-                # Example usage
-                warn(ModalityNotFoundWarning("annotations"), stacklevel=2)
+            if path is None:
+                if verbose or not _quiet_missing:
+                    warn(ModalityNotFoundWarning("annotations"), stacklevel=2)
+            else:
+                self._annotations = _read_shapesdata(path=path, mode="annotations")
         else:
-            self._annotations = _read_shapesdata(path=path, mode="annotations")
+            NoProjectLoadWarning()
 
 
     def import_annotations(self,
@@ -1482,17 +1478,16 @@ class InSituData:
 
         #self._remove_empty_modalities()
 
-    def load_regions(self, verbose: bool = False):
+    def load_regions(self, verbose: bool = False, _quiet_missing: bool = False):
         """Load regions from the project directory into :attr:`regions`.
 
         Reads the committed regions sub-folder (the one the project's
         ``.ispy`` file points to; the newest sub-folder by name only for
         stores without a pointer).  If no regions are found on disk, a
-        warning is issued when ``verbose=True``.
+        warning is issued.
 
         Args:
-            verbose: If ``True``, log progress and emit a warning when no
-                regions are found. Defaults to ``False``.
+            verbose: If ``True``, log progress. Defaults to ``False``.
 
         Raises:
             ProjectDivergedError: If the object was cropped in place after it was read.
@@ -1501,13 +1496,16 @@ class InSituData:
         if verbose:
             logger.info("Loading regions...")
 
-        path = resolve_committed_dir(self.path, "regions")
+        if self.from_insitudata:
+            path = resolve_committed_dir(self.path, "regions")
 
-        if path is None:
-            if verbose:
-                warn(ModalityNotFoundWarning("regions"), stacklevel=2)
+            if path is None:
+                if verbose or not _quiet_missing:
+                    warn(ModalityNotFoundWarning("regions"), stacklevel=2)
+            else:
+                self._regions = _read_shapesdata(path=path, mode="regions")
         else:
-            self._regions = _read_shapesdata(path=path, mode="regions")
+            NoProjectLoadWarning()
 
     def import_regions(self,
                     files: str | os.PathLike | Path | None,
@@ -1628,6 +1626,7 @@ class InSituData:
         verbose: bool = False,
         keys: str | list[str] | None = None,
         boundaries: bool = True,
+        _quiet_missing: bool = False,
     ):
         """Load cell data from the project directory into :attr:`cells`.
 
@@ -1646,7 +1645,7 @@ class InSituData:
         ``load_all(skip="cells")`` followed by ``load_cells(keys=..., boundaries=False)``.
 
         Args:
-            verbose: If ``True``, log progress and emit a warning when no
+            verbose: If ``True``, log progress. A warning is emitted when no
                 cell data is found. Defaults to ``False``.
             keys: Cell layer key(s) to load. ``None`` loads all saved layers.
                 Must include the saved main layer.
@@ -1666,7 +1665,7 @@ class InSituData:
             path = resolve_committed_dir(self.path, "cells")
 
             if path is None:
-                if verbose:
+                if verbose or not _quiet_missing:
                     warn(ModalityNotFoundWarning("cells"), stacklevel=2)
             else:
                 self._cells = _read_multicelldata(path=path, keys=keys, boundaries=boundaries)
@@ -1678,6 +1677,7 @@ class InSituData:
         names: Literal["all", "nuclei"] | str = "all",
         overwrite: bool = True,
         verbose: bool = False,
+        _quiet_missing: bool = False,
     ):
         """Load image pyramids from the project directory into :attr:`images`.
 
@@ -1691,7 +1691,7 @@ class InSituData:
                 Defaults to ``"all"``.
             overwrite: If ``True``, replace any already-loaded image with the
                 same name. Defaults to ``True``.
-            verbose: If ``True``, log progress and emit a warning when no
+            verbose: If ``True``, log progress. A warning is emitted when no
                 images are found. Defaults to ``False``.
 
         Raises:
@@ -1713,7 +1713,7 @@ class InSituData:
 
             img_paths = list((self.path / "images").glob("[!.]*.zarr"))
             if len(img_paths) == 0:
-                if verbose:
+                if verbose or not _quiet_missing:
                     warn(ModalityNotFoundWarning("images"), stacklevel=2)
             else:
                 img_names = [p.stem for p in img_paths]
@@ -1736,6 +1736,7 @@ class InSituData:
     def load_transcripts(self,
                         verbose: bool = False,
                         mode: Literal["pandas", "dask"] = "dask",
+                        _quiet_missing: bool = False,
                         ):
         """Load transcript data from the project directory into :attr:`transcripts`.
 
@@ -1744,7 +1745,7 @@ class InSituData:
         (:attr:`from_insitudata`).
 
         Args:
-            verbose: If ``True``, log progress and emit a warning when no
+            verbose: If ``True``, log progress. A warning is emitted when no
                 transcript data is found. Defaults to ``False``.
             mode: Backend used to read the Parquet file.  ``"dask"`` (default)
                 returns a lazy :class:`dask.dataframe.DataFrame`, which is
@@ -1772,7 +1773,7 @@ class InSituData:
             transcripts_path = Path(self.path) / "transcripts/transcripts.parquet"
 
             if not transcripts_path.exists():
-                if verbose:
+                if verbose or not _quiet_missing:
                     warn(ModalityNotFoundWarning("transcripts"), stacklevel=2)
             else:
                 if mode == "pandas":
@@ -1846,7 +1847,8 @@ class InSituData:
                     logger.info(f"Transcripts materialized: {len(pdf):,} rows, {n_partitions} partition(s).")
 
     def load_units(self,
-                     verbose: bool = False
+                     verbose: bool = False,
+                     _quiet_missing: bool = False,
                      ):
         """Load spatial units data from the project directory into :attr:`units`.
 
@@ -1856,7 +1858,7 @@ class InSituData:
         project (:attr:`from_insitudata`).
 
         Args:
-            verbose: If ``True``, log progress and emit a warning when no
+            verbose: If ``True``, log progress. A warning is emitted when no
                 units data is found. Defaults to ``False``.
 
         Raises:
@@ -1872,7 +1874,7 @@ class InSituData:
             units_path = Path(self.path) / "units"
 
             if not units_path.exists():
-                if verbose:
+                if verbose or not _quiet_missing:
                     warn(ModalityNotFoundWarning("units"), stacklevel=2)
             else:
                 self._units = _read_multispatialunitsdata(units_path)
@@ -2184,8 +2186,9 @@ class InSituData:
                 (written via :meth:`saveas`); another existing copy of the
                 dataset raises ``ValueError``.
             verbose: If True, log progress messages.
-            keep_history: If True, retain the undo-history snapshots that are
-                normally cleaned up after saving.
+            keep_history: If True, keep the previous time-stamped save folders
+                (annotations, cells, regions) on disk. By default they are
+                removed after saving, as by :meth:`remove_history`.
             sync_images: If True, synchronize images on disk with the current
                 in-memory state (e.g. after adding or removing image layers).
             images_only: If True, only synchronize images (implies
@@ -2282,7 +2285,7 @@ class InSituData:
                 logger.info("Saving to new path: %s", path)
 
             # save to the respective directory
-            self.saveas(path=path)
+            self.saveas(path=path, verbose=verbose)
 
     def save_images(
         self,
