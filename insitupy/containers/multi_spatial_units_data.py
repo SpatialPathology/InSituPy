@@ -165,14 +165,16 @@ class MultiSpatialUnitsData(DeepCopyMixin):
     def add_units(self,
                   su,
                   key: str,
-                  is_main: bool = False,
+                  is_main: bool | None = None,
                   overwrite: bool = False):
         """Add a SpatialUnitsData layer to the MultiSpatialUnitsData object.
 
         Args:
             su: The SpatialUnitsData object to add.
             key: String key under which the layer is stored.
-            is_main: If True, set this layer as the main (active) layer.
+            is_main: If True, set this layer as the main (active) layer. If None
+                (default), the layer becomes main only if it is the first layer.
+                False never promotes the layer.
             overwrite: If True, allow replacing an existing layer with the
                 same ``key``.  Raises ``KeyError`` when the key already
                 exists and ``overwrite`` is False.
@@ -192,6 +194,8 @@ class MultiSpatialUnitsData(DeepCopyMixin):
                     f"Set overwrite=True to replace it."
                 )
             logger.info(f"Overwriting '{key}' in MultiSpatialUnitsData.")
+        if is_main is None:
+            is_main = len(self._layers) == 0
         self._layers[key] = su
         if is_main:
             self._main_key = key

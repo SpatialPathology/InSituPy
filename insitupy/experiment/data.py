@@ -25,7 +25,6 @@ from tqdm import tqdm
 
 from insitupy._constants import (
     DEFAULT_CATEGORICAL_CMAP,
-    LOAD_FUNCS,
     MODALITIES,
     MODALITIES_ABBR,
     with_insitupy_style,
@@ -3097,19 +3096,17 @@ class InSituExperiment:
         summary = _StaleNucleusMapSummary()
         for xd in tqdm(self._data):
             with summary.watch():
-                for f in LOAD_FUNCS:
-                    if skip is None or skip not in f:
-                        func = getattr(xd, f)
-                        try:
-                            func()
-                        except ModalityNotFoundError as err:
-                            logger.warning(str(err))
+                # InSituData.load_all keeps missing modalities quiet
+                try:
+                    xd.load_all(skip=skip)
+                except ModalityNotFoundError as err:
+                    logger.warning(str(err))
         summary.emit()
 
     def load_annotations(self):
-        """Load annotations for all datasets."""
+        """Load annotations for all datasets (samples without annotations are skipped quietly)."""
         for xd in tqdm(self._data):
-            xd.load_annotations()
+            xd.load_annotations(_quiet_missing=True)
 
     def load_cells(self,
                    keys: str | list[str] | None = None,
@@ -3131,7 +3128,7 @@ class InSituExperiment:
         summary = _StaleNucleusMapSummary()
         for xd in tqdm(self._data):
             with summary.watch():
-                xd.load_cells(keys=keys, boundaries=boundaries)
+                xd.load_cells(keys=keys, boundaries=boundaries, _quiet_missing=True)
         summary.emit()
 
     def _raise_if_cells_partial(self, method: str) -> None:
@@ -3168,25 +3165,24 @@ class InSituExperiment:
             xd.load_images(
                 names=names,
                 overwrite=overwrite,
-                verbose=verbose
+                verbose=verbose,
+                _quiet_missing=True,
                 )
 
     def load_regions(self):
-        """Load regions for all datasets."""
+        """Load regions for all datasets (samples without regions are skipped quietly)."""
         for xd in tqdm(self._data):
-            xd.load_regions()
+            xd.load_regions(_quiet_missing=True)
 
     def load_units(self):
-        """Load spatial units (e.g. Visium HD bins) for all datasets."""
+        """Load spatial units (e.g. Visium HD bins) for all datasets (samples without units are skipped quietly)."""
         for xd in tqdm(self._data):
-            xd.load_units()
+            xd.load_units(_quiet_missing=True)
 
-    def load_transcripts(self,
-                        transcript_filename: str = "transcripts.parquet"
-                        ):
+    def load_transcripts(self):
         """Load transcripts for all datasets."""
         for xd in tqdm(self._data):
-            xd.load_transcripts()
+            xd.load_transcripts(_quiet_missing=True)
 
     @with_insitupy_style
     def plot_embedding(

@@ -35,11 +35,12 @@ def parse_geopandas(
         A :class:`~geopandas.GeoDataFrame` or None if the data is empty.
 
     Raises:
-        ValueError: If *data* is a file path with an unsupported extension.
+        ValueError: If *data* is a file path with an unsupported extension, or has
+            no *uid_col* column (and its index is not already named *uid_col*).
     """
     # check if the input is a path or a GeoDataFrame
     if isinstance(data, GeoDataFrame):
-        df = data
+        df = data.copy()  # do not add the "origin" column to the caller's object
         df["origin"] = "manual"
     elif isinstance(data, pd.DataFrame) or isinstance(data, dict):
         df = GeoDataFrame(data, geometry=data["geometry"])
@@ -58,6 +59,11 @@ def parse_geopandas(
         df = df.set_crs(4326)
 
         if df.index.name != uid_col:
+            if uid_col not in df.columns:
+                raise ValueError(
+                    f"Geometry data has no '{uid_col}' column (columns: {list(df.columns)}). "
+                    "Pass uid_col=... to name the id column."
+                )
             # set uid column as index
             df = df.set_index(uid_col)
 

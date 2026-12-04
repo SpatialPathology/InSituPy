@@ -139,6 +139,7 @@ class MultiCellData(DeepCopyMixin):
             DeprecationWarning,
             stacklevel=2,
         )
+        self._raise_if_no_main()
         try:
             return self._layers[self._main_key].table
         except KeyError:
@@ -150,7 +151,12 @@ class MultiCellData(DeepCopyMixin):
 
     @property
     def table(self):
-        """Alias for matrix property. This is the preferred name going forward."""
+        """Alias for matrix property. This is the preferred name going forward.
+
+        Raises:
+            ValueError: If layers exist but none is set as main.
+        """
+        self._raise_if_no_main()
         try:
             return self._layers[self._main_key].table
         except KeyError:
@@ -162,7 +168,12 @@ class MultiCellData(DeepCopyMixin):
 
     @property
     def boundaries(self):
-        """Boundaries of the main layer, or None if the object is empty."""
+        """Boundaries of the main layer, or None if the object is empty.
+
+        Raises:
+            ValueError: If layers exist but none is set as main.
+        """
+        self._raise_if_no_main()
         try:
             return self._layers[self._main_key].boundaries
         except KeyError:
@@ -171,6 +182,17 @@ class MultiCellData(DeepCopyMixin):
         except AttributeError:
             logger.warning("No boundaries available.")
             return None
+
+    def _no_main_message(self) -> str:
+        return (
+            f"No main layer set. Layers: {list(self._layers.keys())}. "
+            "Use set_main(key) to choose one."
+        )
+
+    def _raise_if_no_main(self) -> None:
+        """Raise ValueError if layers exist but none is the main layer."""
+        if len(self._layers) > 0 and self._main_key is None:
+            raise ValueError(self._no_main_message())
 
     @property
     def is_synced(self) -> bool:
@@ -204,14 +226,16 @@ class MultiCellData(DeepCopyMixin):
     def add_celldata(self,
                      cd,
                      key: str,
-                     is_main: bool = False,
+                     is_main: bool | None = None,
                      overwrite: bool = False):
         """Add a CellData layer to the MultiCellData object.
 
         Args:
             cd: The CellData object to add.
             key: String key under which the layer is stored.
-            is_main: If True, set this layer as the main (active) layer.
+            is_main: If True, set this layer as the main (active) layer. If None
+                (default), the layer becomes main only if it is the first layer.
+                False never promotes the layer.
             overwrite: If True, allow replacing an existing layer with the
                 same ``key``.  Raises ``KeyError`` when the key already
                 exists and ``overwrite`` is False.
@@ -231,6 +255,8 @@ class MultiCellData(DeepCopyMixin):
                     f"Set overwrite=True to replace it."
                 )
             logger.info(f"Overwriting '{key}' in MultiCellData.")
+        if is_main is None:
+            is_main = self.is_empty
         self._layers[key] = cd
         if is_main:
             self._main_key = key
@@ -242,7 +268,7 @@ class MultiCellData(DeepCopyMixin):
                    polygons_file: str | None = None,
                    pixel_size: Number = 1,
                    key: str = "proseg",
-                   is_main: bool = False,
+                   is_main: bool | None = None,
                    overwrite: bool = False
                    ):
         """
@@ -260,7 +286,8 @@ class MultiCellData(DeepCopyMixin):
                 polygons_file (Optional[str]): Name of the polygons file. Only used with legacy directory input.
                 pixel_size (float): Size of the pixel for scaling.
                 key (str, optional): Key to store the data. Defaults to "proseg".
-                is_main (bool, optional): Flag to indicate if this is the main data. Defaults to False.
+                is_main (bool, optional): Flag to indicate if this is the main data. If None (default),
+                    the layer becomes main only if it is the first layer.
                 overwrite (bool, optional): If True, allow overwriting an existing key. Defaults to False.
         """
         from ._segmentations import _read_proseg, _read_proseg_from_spatialdata

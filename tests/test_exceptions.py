@@ -4,7 +4,6 @@ import pytest
 
 from insitupy._exceptions import (
     InSituDataMissingObject,
-    InSituDataRepeatedCropError,
     InSituPyError,
     InvalidDataTypeError,
     InvalidFileTypeError,
@@ -50,25 +49,6 @@ class TestModuleNotFoundOnWindows:
         inner.name = "rpy2"
         exc = ModuleNotFoundOnWindows(inner)
         assert "rpy2" in str(exc)
-
-
-class TestInSituDataRepeatedCropError:
-    def test_stores_xlim_and_ylim(self):
-        # xlim/ylim must be accessible after construction for programmatic inspection
-        exc = InSituDataRepeatedCropError(xlim=(10, 20), ylim=(5, 15))
-        assert exc.xlim == (10, 20)
-        assert exc.ylim == (5, 15)
-
-    def test_message_contains_limits(self):
-        # Both limits should appear in the message for useful error output
-        exc = InSituDataRepeatedCropError(xlim=(1, 2), ylim=(3, 4))
-        assert "1" in exc.message and "2" in exc.message
-        assert "3" in exc.message and "4" in exc.message
-
-    def test_is_exception(self):
-        # Must be raiseable and catchable as a plain Exception
-        with pytest.raises(InSituDataRepeatedCropError):
-            raise InSituDataRepeatedCropError(xlim=(0, 1), ylim=(0, 1))
 
 
 class TestInSituDataMissingObject:

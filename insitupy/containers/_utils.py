@@ -24,6 +24,8 @@ def _get_cell_layer(
 
     if cells_layer is None:
         cells_layer = cells.main_key
+        if cells_layer is None:
+            raise ValueError(cells._no_main_message())
     else:
         all_keys = cells.keys()
         if cells_layer not in all_keys:
