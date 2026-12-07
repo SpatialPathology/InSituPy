@@ -128,9 +128,12 @@ PowerShell for moves.
 
 - **Plan folder:** ready -> move `agent-plans/approved/<YYMMDD>-<slug>/` to
   `agent-plans/implemented/<YYMMDD>-<slug>/`. Partial or not ready -> leave it in `approved/`.
-- **Implementation task:** ready -> in the report's `## Review` section, tick the
-  `#agent-implement` task line (`- [ ]` -> `- [x]`, append ` ✅ YYYY-MM-DD` at the end of the
-  line). Partial or not ready -> leave it open (it keeps the plan on the Castalia Dashboard).
+- **Implementation task:** ready -> tick the `#agent-implement` task line in the report's
+  `## Review` section with the helper, not by hand (after the move):
+  `python .claude/scripts/tick_task.py agent-plans/implemented/<YYMMDD>-<slug>/report-<slug>.md agent-implement`.
+  It changes `- [ ]` to `- [x]` and appends ` ✅ YYYY-MM-DD` in one write, then verifies; if it
+  fails, stop and report. Never add a `✅` date to a line that stays `- [ ]`. Partial or not
+  ready -> leave it open (it keeps the plan on the Castalia Dashboard).
 - **`agent-plans/review-log.md`:** update the plan's row - outcome `implemented` (or `partial`:
   what is missing), date, branch, new location.
 - **`planning/backlog.md`:** mark or remove the completed item per the global CLAUDE.md; note
