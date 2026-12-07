@@ -100,8 +100,12 @@ Filing per plan keeps the progress if the session stops halfway. Use Edit for ed
 for moves. Do not reformat other content in these files.
 
 1. **Report.**
-   - Tick the review line: `- [ ]` -> `- [x]`, and append ` ✅ YYYY-MM-DD` at the very end of
-     the line (Obsidian Tasks done date).
+   - Tick the review line with the helper, not by hand:
+     `python .claude/scripts/tick_task.py agent-plans/<YYMMDD>/<slug>/report-<slug>.md agent-review`.
+     It changes `- [ ]` to `- [x]` and appends ` ✅ YYYY-MM-DD` in one write, then verifies.
+     Never add a `✅` date to a line that stays `- [ ]`: Obsidian Tasks only reads the checkbox,
+     so the task stays open and turns overdue on the Dashboard. If the script fails, stop and
+     report it.
    - Insert a section directly below the review line:
      ```
      ## Review (YYYY-MM-DD)

@@ -42,8 +42,10 @@ file searching.
    the plan folder from `agent-plans/approved/<YYMMDD>-<slug>/` to
    `agent-plans/implemented/<YYMMDD>-<slug>/`, and update the plan's row in
    `agent-plans/review-log.md` (outcome `implemented`, date, branch, new location). In the
-   report's `## Review` section, tick the implementation task (`- [ ] #task Implement agent
-   plan: ... #agent-implement ...` -> `- [x]`, append ` ✅ YYYY-MM-DD` at the end of the line).
+   report's `## Review` section, tick the implementation task with the helper, not by hand:
+   `python .claude/scripts/tick_task.py agent-plans/implemented/<YYMMDD>-<slug>/report-<slug>.md agent-implement`
+   (`- [ ]` -> `- [x]` plus ` ✅ YYYY-MM-DD` in one write, then verified; if it fails, stop and
+   report). Never add a `✅` date to a line that stays `- [ ]`.
    If parts were left out, keep the folder in `approved/` and the task open, note what is
    missing in the row, and ask the user.
 

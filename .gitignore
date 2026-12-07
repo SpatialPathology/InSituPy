@@ -173,6 +173,7 @@ docs/source/generated/
 !.claude/commands/
 !.claude/implement-protocol.md
 !.claude/plan-protocol.md
+!.claude/scripts/
 !.claude/settings.json
 !.claude/setup-notes.md
 !.claude/skills/
