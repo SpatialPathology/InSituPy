@@ -190,17 +190,47 @@ def cell_expression_along_axis(
     num_rows = (num_genes + max_cols - 1) // max_cols
     num_cols = min(max_cols, num_genes)
     marg_height = fig_height * fig_marginal_ratio
-    fig, axes = plt.subplots(num_rows + 1, num_cols * 2,
-                             figsize=(fig_height * (1-hspace) * num_cols + marg_height,
-                                      fig_height * (1-wspace) * num_rows + marg_height),
-                             sharey='row', sharex='col',
-                             gridspec_kw={'height_ratios': [marg_height] + [fig_height]*num_rows,
-                                          'width_ratios': [fig_height, marg_height]*num_cols
-                                          }
-                             )
+    fig = plt.figure(figsize=(fig_height * (1-hspace) * num_cols + marg_height,
+                              fig_height * (1-wspace) * num_rows + marg_height))
+    _draw_expression_block(
+        fig, data_for_one_celltype, genes,
+        xlabel_str=xlabel_str, max_cols=max_cols, fig_height=fig_height,
+        fig_marginal_ratio=fig_marginal_ratio, wspace=wspace, hspace=hspace,
+        kde=kde, fit_reg=fit_reg, fit_opts=fit_opts, scatter_size=scatter_size,
+    )
+    fig.suptitle(f"Gene expression in '{cell_type}'")
 
-    # Adjust the space between subplots
-    plt.subplots_adjust(wspace=wspace, hspace=hspace)
+    save_and_show_figure(savepath=savepath, fig=fig, save_only=save_only, dpi_save=dpi_save, tight=False)
+
+
+def _draw_expression_block(
+    container,
+    df: pd.DataFrame,
+    genes: list[str],
+    *,
+    xlabel_str: str,
+    max_cols: int,
+    fig_height: Number,
+    fig_marginal_ratio: Number,
+    wspace: Number,
+    hspace: Number,
+    kde: bool,
+    fit_reg: bool,
+    fit_opts: dict,
+    scatter_size: Number,
+):
+    """Draw the grid of gene panels (x-marginal on top, y-marginal right of each panel) into
+    `container` (a `Figure` or `SubFigure`). Returns the axes array."""
+    num_genes = len(genes)
+    num_rows = (num_genes + max_cols - 1) // max_cols
+    num_cols = min(max_cols, num_genes)
+    marg_height = fig_height * fig_marginal_ratio
+    axes = container.subplots(num_rows + 1, num_cols * 2,
+                              sharey='row', sharex='col',
+                              gridspec_kw={'height_ratios': [marg_height] + [fig_height]*num_rows,
+                                           'width_ratios': [fig_height, marg_height]*num_cols,
+                                           'wspace': wspace, 'hspace': hspace}
+                              )
 
     for i, gene in enumerate(genes):
         row = i // num_cols + 1
@@ -208,7 +238,7 @@ def cell_expression_along_axis(
 
         if row == 1:
             # Histogram for the x-axis density
-            sns.kdeplot(data=data_for_one_celltype, x="axis", ax=axes[0, col],
+            sns.kdeplot(data=df, x="axis", ax=axes[0, col],
                         color='darkgray', fill=True)
 
             # remove the empty axes in between the plots
@@ -229,7 +259,7 @@ def cell_expression_along_axis(
             axes[row, col].set_ylabel("Scaled expression")
 
         # select data for current gene
-        data_for_one_gene = data_for_one_celltype[[gene]].copy()
+        data_for_one_gene = df[[gene]].copy()
 
         if kde:
             # KDE plot
@@ -307,8 +337,6 @@ def cell_expression_along_axis(
         axes[row, col].set_title(f"{gene}", y=1.0#pad=-2
                                  )
 
-    plt.suptitle(f"Gene expression in '{cell_type}'")
-
     # Turn off empty subplots
     # total_plots = (num_rows + 1) * num_cols * 2
     for i in range(len(genes), num_cols * num_rows):
@@ -323,8 +351,7 @@ def cell_expression_along_axis(
 
         # add the xlabel to the plot above
         axes[row-1, col].set_xlabel(xlabel_str)
-
-    save_and_show_figure(savepath=savepath, fig=fig, save_only=save_only, dpi_save=dpi_save, tight=False)
+    return axes
 
 
 def _select_data(
