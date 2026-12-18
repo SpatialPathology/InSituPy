@@ -1950,6 +1950,11 @@ class InSituData:
         swapped into place once complete, so a failure never leaves ``path``
         half-written or deletes an existing project.
 
+        The InSituPy version of the save is recorded in the ``version`` field
+        of the ``.ispy`` metadata file.  It is the version of the *last*
+        writer (any partial save also updates it); each cell layer records its
+        own ``version``, other modalities do not.
+
         Args:
             path: Destination directory for the saved project.
             overwrite: If True, replace ``path`` if it already exists (with
@@ -2196,6 +2201,11 @@ class InSituData:
         data is written to a new directory via :meth:`saveas`.  When ``path``
         points to an existing InSituPy project whose UID matches, only the
         changed components are updated in place.
+
+        The ``version`` field of the ``.ispy`` metadata file is set to the
+        current InSituPy version on every save (the version of the *last*
+        writer); each cell layer records its own ``version``, other modalities
+        do not.
 
         Args:
             path: Destination directory.  If None, saves to the original project
