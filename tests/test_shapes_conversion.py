@@ -224,3 +224,28 @@ class TestRegionsDataToAnnotations:
         reg.add_data(data=_poly_gdf("Stroma"), key="b", scale_factor=1.0)
         result = reg.to_annotations()
         assert set(result.keys()) == {"a", "b"}
+
+
+# ── RegionsData.add_data: checks on updates ───────────────────────────────────
+
+class TestRegionsAddDataUpdates:
+    def test_update_creating_duplicate_names_is_rejected(self):
+        """Replacing existing ids (no growth) must still run the uniqueness check."""
+        reg = RegionsData()
+        reg.add_data(data=_poly_gdf("A", "B"), key="roi", scale_factor=1.0)
+        before = reg["roi"].copy()
+
+        renamed = _poly_gdf("A", "B")
+        renamed.loc[renamed["name"] == "B", "name"] = "A"  # same ids, B renamed to A
+        with pytest.warns(UserWarning, match="not unique"):
+            reg.add_data(data=renamed, key="roi", scale_factor=1.0)
+
+        assert list(reg["roi"]["name"]) == list(before["name"])
+
+    def test_update_with_unique_names_is_applied(self):
+        reg = RegionsData()
+        reg.add_data(data=_poly_gdf("A", "B"), key="roi", scale_factor=1.0)
+        renamed = _poly_gdf("A", "B")
+        renamed.loc[renamed["name"] == "B", "name"] = "C"  # same ids, B renamed to C
+        reg.add_data(data=renamed, key="roi", scale_factor=1.0)
+        assert list(reg["roi"]["name"]) == ["A", "C"]

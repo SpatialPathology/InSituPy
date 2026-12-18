@@ -315,24 +315,25 @@ class ShapesData(DeepCopyMixin):
                 new_geometries_added = new_n > old_n
                 existing_str = "existing "
 
-            if new_geometries_added:
-                if self._assert_uniqueness:
-                    # check if the shapes data for this key is unique
-                    is_unique = self._check_uniqueness(dataframe=annot_df, key=key, verbose=False)
+            # run the checks whenever the key's dataframe changed, also when existing
+            # shapes were only replaced (e.g. a rename in napari), not only when it grew
+            if self._assert_uniqueness:
+                # check if the shapes data for this key is unique
+                is_unique = self._check_uniqueness(dataframe=annot_df, key=key, verbose=False)
 
-                    if not is_unique:
-                        return
+                if not is_unique:
+                    return
 
-                if self._polygons_only:
-                    # check if any of the shapes are not shapely Polygons
-                    is_not_polygon = np.array([not isinstance(p, Polygon) for p in annot_df.geometry])
-                    if np.any(is_not_polygon):
-                        annot_df = annot_df.loc[~is_not_polygon]
-                        _skip_msg = f"Some {self._shape_name} were not shapely.Polygon objects and skipped."
-                        if in_napari and WITH_NAPARI:
-                            show_warning(_skip_msg)
-                        else:
-                            warnings.warn(_skip_msg, UserWarning, stacklevel=2)
+            if self._polygons_only:
+                # check if any of the shapes are not shapely Polygons
+                is_not_polygon = np.array([not isinstance(p, Polygon) for p in annot_df.geometry])
+                if np.any(is_not_polygon):
+                    annot_df = annot_df.loc[~is_not_polygon]
+                    _skip_msg = f"Some {self._shape_name} were not shapely.Polygon objects and skipped."
+                    if in_napari and WITH_NAPARI:
+                        show_warning(_skip_msg)
+                    else:
+                        warnings.warn(_skip_msg, UserWarning, stacklevel=2)
 
             # check that the dataframe is not empty
             if len(annot_df) > 0:
