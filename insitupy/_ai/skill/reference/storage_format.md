@@ -41,6 +41,11 @@ project_folder/
 
 ## .ispy Metadata Schema
 
+`version` is the InSituPy version of the last save (any partial save, e.g.
+`save_geometries()` or `save_cells()`, also updates it). Cell layers record
+their own `version` in `.celldata`; images, transcripts, annotations and
+regions have no per-modality version.
+
 ```json
 {
   "slide_id": "string",
