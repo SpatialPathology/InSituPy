@@ -700,6 +700,14 @@ def _plot_interactive_matplotlib(
     return shaded.opts(fig_size=200, title=title)
 
 
+def _root_figure(ax):
+    """Return the top-level Figure of an Axes (resolves SubFigures)."""
+    fig = ax.figure
+    while getattr(fig, "figure", fig) is not fig:
+        fig = fig.figure
+    return fig
+
+
 @with_insitupy_style
 def embedding(
     adata: ad.AnnData,
@@ -732,6 +740,7 @@ def embedding(
     legend_max_categories: int = 20,
     legend_entries_per_col: int = 10,
     title: str | None = None,
+    ax: plt.Axes | Sequence[plt.Axes] | None = None,
     figsize: tuple[float, float] | None = None,
     subplot_width: float | None = None,
     subplot_height: float | None = None,
@@ -742,7 +751,7 @@ def embedding(
     savepath: str | Path | None = None,
     save: str | Path | None = None,
     save_dpi: int = 300,
-    show: bool = True,
+    show: bool | None = None,
     return_fig: bool = False
 ) -> plt.Figure | hv.Layout | jscatter.Scatter | list[jscatter.Scatter] | go.Figure | list[go.Figure] | None:
     """
@@ -854,6 +863,19 @@ def embedding(
             legend_mode="truncate". Default is 20.
         legend_entries_per_col (int): Maximum legend entries per column. Default is 10.
         title (str, optional): Plot title. If None, uses color key.
+        ax (matplotlib.axes.Axes or Sequence[matplotlib.axes.Axes], optional): Existing
+            axes to draw into, for combining embeddings with other panels. Static plots
+            only (all static render modes); ``interactive=True`` raises a ``ValueError``.
+            Pass a single ``Axes`` for one key, or a sequence with one ``Axes`` per key
+            (all in the same figure). Layout options (``figsize``, ``subplot_width``,
+            ``subplot_height``, ``wspace``, ``hspace``) are ignored with a warning, and
+            ``ncols`` is ignored. Axes keep an equal aspect ratio unless sized
+            explicitly by you afterwards. A colorbar takes space from the given axes;
+            a legend placed outside may overlap neighbouring panels (use
+            ``legend_mode="none"`` or ``"separate"`` or a constrained layout). With ``ax``
+            given, the figure is neither shown nor closed unless ``show=True``, and
+            ``savepath`` saves the whole figure that holds the axes. Default None
+            (create a new figure).
         figsize (tuple[float, float], optional): Overall figure size (width, height) in
             inches. Overrides ``subplot_width``/``subplot_height`` when provided.
         subplot_width (float, optional): Width of each individual subplot panel in inches.
@@ -878,8 +900,12 @@ def embedding(
         savepath (str or Path, optional): Path to save figure. If None, not saved.
         save (str or Path, optional): Deprecated. Use ``savepath`` instead.
         save_dpi (int): DPI used when saving figures. Default is 150.
-        show (bool): Whether to show figure. Default is True.
-        return_fig (bool): If True, return the figure object. Default is False.
+        show (bool, optional): Whether to show the figure. Default None: show when ``ax``
+            is None, do not show when ``ax`` is given. With ``show=False`` and no ``ax``
+            the figure created here is closed; a figure passed in via ``ax`` is never
+            closed.
+        return_fig (bool): If True, return the figure object (the figure holding ``ax``
+            when given). Default is False.
 
     Returns:
         Figure object if return_fig=True, else None. For interactive mode with datashader,
@@ -888,6 +914,8 @@ def embedding(
 
     Raises:
         ImportError: If required optional dependencies are not installed.
+        ValueError: If ``ax`` is combined with ``interactive=True``, its length does not
+            match the number of keys, or the axes belong to different figures.
     """
     if color is not None:
         warnings.warn("'color' is deprecated, use 'keys' instead.",
@@ -936,6 +964,32 @@ def embedding(
         keys = list(keys)
 
     n_panels = len(keys)
+
+    # Validate and normalize user-supplied axes
+    user_axes = None
+    if ax is not None:
+        if interactive:
+            raise ValueError("ax is only supported for static plots (interactive=False).")
+        user_axes = [ax] if hasattr(ax, "get_figure") else list(np.ravel(ax))
+        if len(user_axes) != n_panels:
+            raise ValueError(
+                f"Number of axes ({len(user_axes)}) does not match number of keys "
+                f"({n_panels}); pass one Axes per key."
+            )
+        if len({id(_root_figure(a)) for a in user_axes}) != 1:
+            raise ValueError("All axes passed via ax must belong to the same figure.")
+        _ignored = [
+            n for n, v in (("figsize", figsize), ("subplot_width", subplot_width),
+                           ("subplot_height", subplot_height), ("wspace", wspace),
+                           ("hspace", hspace)) if v is not None
+        ]
+        if _ignored:
+            warnings.warn(
+                f"{', '.join(_ignored)} ignored because ax was given; the layout is "
+                "controlled by the figure that holds the axes.",
+                UserWarning, stacklevel=2,
+            )
+        figsize = subplot_width = subplot_height = wspace = hspace = None
 
     # Normalize highlight to list
     if highlight is None:
@@ -1234,11 +1288,17 @@ def embedding(
         # +2" of width reserved for colorbars/legends, matching prior behavior
         figsize = (ncols_plot * panel_w + 2, nrows * panel_h)
 
-    fig, axes = plt.subplots(nrows, ncols_plot, figsize=figsize, squeeze=False)
-    axes = axes.flatten()
+    if user_axes is not None:
+        fig = _root_figure(user_axes[0])
+        axes = user_axes
+    else:
+        fig, axes = plt.subplots(nrows, ncols_plot, figsize=figsize, squeeze=False)
+        axes = axes.flatten()
 
     panel_box_aspect = None
-    if user_provided_figsize:
+    if user_axes is not None:
+        pass  # layout belongs to the user
+    elif user_provided_figsize:
         panel_box_aspect = (figsize[1] / nrows) / (figsize[0] / ncols_plot)
     elif user_provided_panel:
         # honor the requested panel aspect exactly, independent of the +2 margin
@@ -1366,10 +1426,11 @@ def embedding(
         ax.set_xlim(df["x"].min() - margin * x_range, df["x"].max() + margin * x_range)
         ax.set_ylim(df["y"].min() - margin * y_range, df["y"].max() + margin * y_range)
 
-    for i in range(n_panels, len(axes)):
-        axes[i].set_visible(False)
+    if user_axes is None:
+        for i in range(n_panels, len(axes)):
+            axes[i].set_visible(False)
 
-    fig.subplots_adjust(wspace=wspace, hspace=hspace)
+        fig.subplots_adjust(wspace=wspace, hspace=hspace)
 
     if savepath is not None:
         savepath = Path(savepath)
@@ -1380,9 +1441,11 @@ def embedding(
             leg_fig.savefig(leg_path, dpi=save_dpi, bbox_inches="tight")
             plt.close(leg_fig)
 
+    if show is None:
+        show = user_axes is None
     if show:
         plt.show()
-    else:
+    elif user_axes is None:
         plt.close(fig)
 
     if return_fig:
@@ -1416,6 +1479,9 @@ def umap(
             embedding(). See embedding() for details.
         palette (str, Sequence[str], or Cycler, optional): Colors for categorical keys.
             Forwarded to embedding(). See embedding() for details.
+        ax (matplotlib.axes.Axes or Sequence[matplotlib.axes.Axes], optional): Existing
+            axes to draw into (one per key); static plots only. Nothing is shown or
+            closed by default when given. See embedding().
     """
     if color is not None:
         warnings.warn("'color' is deprecated, use 'keys' instead.",
@@ -1439,6 +1505,8 @@ def pca(
     Args:
         layer (str, optional): AnnData layer to read gene-expression from. Forwarded to
             embedding(). See embedding() for details.
+        ax (matplotlib.axes.Axes or Sequence[matplotlib.axes.Axes], optional): Existing
+            axes to draw into (one per key). See embedding().
     """
     if color is not None:
         warnings.warn("'color' is deprecated, use 'keys' instead.",
@@ -1462,6 +1530,8 @@ def tsne(
     Args:
         layer (str, optional): AnnData layer to read gene-expression from. Forwarded to
             embedding(). See embedding() for details.
+        ax (matplotlib.axes.Axes or Sequence[matplotlib.axes.Axes], optional): Existing
+            axes to draw into (one per key). See embedding().
     """
     if color is not None:
         warnings.warn("'color' is deprecated, use 'keys' instead.",
