@@ -186,3 +186,29 @@ class TestSmoothFit:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             smooth_fit(x, y, loess_bootstrap=False, nsteps=100)
+
+
+class TestSmoothFitRandomState:
+    @staticmethod
+    def _data():
+        rng = np.random.default_rng(1)
+        x = rng.uniform(0, 10, 300)
+        return x, np.sin(x) + rng.normal(0, 0.3, 300)
+
+    @pytest.mark.parametrize("method", ["loess", "lowess"])
+    def test_same_seed_gives_identical_band(self, method):
+        # the band comes from a bootstrap; a seed must make it reproducible
+        if method == "loess":
+            pytest.importorskip("skmisc")
+        x, y = self._data()
+        a = smooth_fit(x, y, method=method, K=20, random_state=0)
+        b = smooth_fit(x, y, method=method, K=20, random_state=0)
+        np.testing.assert_array_equal(a["conf_lower"], b["conf_lower"])
+        c = smooth_fit(x, y, method=method, K=20, random_state=1)
+        assert not np.array_equal(a["conf_lower"], c["conf_lower"])
+
+    def test_unseeded_still_runs(self):
+        pytest.importorskip("skmisc")
+        x, y = self._data()
+        res = smooth_fit(x, y, K=10, random_state=None)
+        assert res["conf_lower"].notna().all()

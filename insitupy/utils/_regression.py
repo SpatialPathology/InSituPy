@@ -65,7 +65,7 @@ class lowess:
         self.y = y
         self.fitted = False
 
-    def predict(self, newdata, stderror=False, verbose=False, K=100, **kwargs):
+    def predict(self, newdata, stderror=False, verbose=False, K=100, rng=None, **kwargs):
         """Predict LOWESS values at *newdata* points, optionally with bootstrap standard errors.
 
         Args:
@@ -74,6 +74,8 @@ class lowess:
                 bootstrap replicates via :meth:`calc_stderror`).
             verbose: If False (default), suppress NumPy division-by-NaN warnings.
             K: Number of bootstrap replicates when *stderror* is True.
+            rng: ``numpy.random.Generator`` used for the bootstrap resampling. If None, a fresh
+                unseeded generator is used.
             **kwargs: Forwarded to :meth:`calc_stderror`.
 
         Returns:
@@ -96,14 +98,14 @@ class lowess:
                                                 fill_value='extrapolate')(newdata)
 
             if stderror:
-                self.calc_stderror(newdata, K=K, **kwargs)
+                self.calc_stderror(newdata, K=K, rng=rng, **kwargs)
             else:
                 self.stderr = None
                 self.bootstrap_result = None
 
         return lowess_prediction(values, self.stderr, self.bootstrap_result)
 
-    def bootstrap(self, x, y, newdata, sample_frac=0.5):
+    def bootstrap(self, x, y, newdata, sample_frac=0.5, rng=None):
         """Run one LOWESS bootstrap replicate on a random subsample of ``(x, y)``.
 
         Args:
@@ -111,11 +113,14 @@ class lowess:
             y: Full y-coordinate array.
             newdata: X-coordinates at which to evaluate the replicate curve.
             sample_frac: Fraction of observations to include in each subsample.
+            rng: ``numpy.random.Generator`` for the resampling. If None, an unseeded one is created.
 
         Returns:
             A 1-D array of LOWESS values evaluated at *newdata*.
         """
-        samples = np.random.choice(len(x), int(len(x)*sample_frac), replace=True)
+        if rng is None:
+            rng = np.random.default_rng()
+        samples = rng.choice(len(x), int(len(x)*sample_frac), replace=True)
 
         y_s = y[samples]
         x_s = x[samples]
@@ -125,14 +130,16 @@ class lowess:
         # for the statistics later it is important that the same grid of x values is used
         return scipy.interpolate.interp1d(x_s, y_sm, fill_value='extrapolate')(newdata)
 
-    def calc_stderror(self, newdata, sample_frac=0.5, K=100, **kwargs):
+    def calc_stderror(self, newdata, sample_frac=0.5, K=100, rng=None, **kwargs):
         '''
         Interesting input on topic from:
             - https://acclab.github.io/bootstrap-confidence-intervals.html
             - https://stackoverflow.com/questions/28242593/correct-way-to-obtain-confidence-interval-with-scipy
         '''
+        if rng is None:
+            rng = np.random.default_rng()
         # calculate confidence interval using bootstrapping approach
-        self.bootstrap_result = np.stack([self.bootstrap(self.x, self.y, newdata, sample_frac=sample_frac, **kwargs) for k in range(K)]).T
+        self.bootstrap_result = np.stack([self.bootstrap(self.x, self.y, newdata, sample_frac=sample_frac, rng=rng, **kwargs) for k in range(K)]).T
 
         # calc mean and stderr of smooths
         self.stderr = np.nanstd(self.bootstrap_result, axis=1, ddof=0) # OR std
@@ -163,7 +170,7 @@ class bootstrap_loess:
         self.x = loess_object.inputs.x
         self.y = loess_object.inputs.y
 
-    def _single_bootstrap_loess(self, newdata, sample_frac=0.5, assert_minmax: bool = True):
+    def _single_bootstrap_loess(self, newdata, sample_frac=0.5, assert_minmax: bool = True, rng=None):
         try:
             from skmisc.loess import loess
         except ImportError:
@@ -174,7 +181,9 @@ class bootstrap_loess:
         min_id = np.argmin(self.x)
 
         # subsample data
-        samples = np.random.choice(len(self.x), int(len(self.x)*sample_frac), replace=False)
+        if rng is None:
+            rng = np.random.default_rng()
+        samples = rng.choice(len(self.x), int(len(self.x)*sample_frac), replace=False)
 
         if assert_minmax:
             # make sure that the minimum and maximum values stay
@@ -192,14 +201,16 @@ class bootstrap_loess:
         pred = ls.predict(newdata)
         return pred.values
 
-    def calc_loess_stderror_by_bootstrap(self, newdata, sample_frac=0.5, K=100, **kwargs):
+    def calc_loess_stderror_by_bootstrap(self, newdata, sample_frac=0.5, K=100, rng=None, **kwargs):
         '''
         Interesting input on topic from:
             - https://acclab.github.io/bootstrap-confidence-intervals.html
             - https://stackoverflow.com/questions/28242593/correct-way-to-obtain-confidence-interval-with-scipy
         '''
+        if rng is None:
+            rng = np.random.default_rng()
         # calculate confidence interval using bootstrapping approach
-        self.bootstrap_result = np.stack([self._single_bootstrap_loess(newdata, sample_frac=sample_frac, **kwargs) for k in range(K)]).T
+        self.bootstrap_result = np.stack([self._single_bootstrap_loess(newdata, sample_frac=sample_frac, rng=rng, **kwargs) for k in range(K)]).T
 
         # calc mean and stderr of smooths
         self.stderr = np.nanstd(self.bootstrap_result, axis=1, ddof=0) # OR std
@@ -237,7 +248,8 @@ def smooth_fit(xs: np.ndarray, ys: np.ndarray,
                method: Literal["lowess", "loess"] = "loess",
                stderr: bool = True,
                loess_bootstrap: bool = True,
-               K: int = 100) -> pd.DataFrame:
+               K: int = 100,
+               random_state: int | np.random.Generator | None = None) -> pd.DataFrame:
     """
     Smooths a curve using LOESS or LOWESS methods.
 
@@ -258,12 +270,18 @@ def smooth_fit(xs: np.ndarray, ys: np.ndarray,
         stderr (bool): Whether to calculate standard errors of the prediction. Defaults to True.
         loess_bootstrap (bool): Whether to use bootstrapping for LOESS standard error calculation. Only applies to
             `method="loess"`; LOWESS always uses bootstrapping. Defaults to True.
-        K (int): Number of bootstrapping cycles for LOWESS. Only needed if `method` is "lowess". Defaults to 100.
+        K (int): Number of bootstrapping cycles for the standard error. Used by LOWESS and by the LOESS
+            bootstrap (`loess_bootstrap=True`). Defaults to 100.
+        random_state (Optional[Union[int, np.random.Generator]]): Seed or generator for the bootstrap
+            resampling (passed to `numpy.random.default_rng`). Use an int for a reproducible confidence band.
+            Defaults to None (unseeded).
 
     Returns:
         pd.DataFrame: A DataFrame containing the predicted y values and associated standard errors (column `std`,
         NaN if `stderr=False`) and confidence intervals.
     """
+    rng = np.random.default_rng(random_state)
+
     # assure the input are numpy arrays
     xs = np.array(xs)
     ys = np.array(ys)
@@ -330,7 +348,7 @@ def smooth_fit(xs: np.ndarray, ys: np.ndarray,
         else:
             pred =  ls.predict(xs_pred, stderror=stderr)
     else:
-        pred =  ls.predict(xs_pred, stderror=stderr, K=K)
+        pred =  ls.predict(xs_pred, stderror=stderr, K=K, rng=rng)
 
     # get predicted values
     ys_hat = pred.values
@@ -339,7 +357,7 @@ def smooth_fit(xs: np.ndarray, ys: np.ndarray,
         # calculate confidence intervals and standard error if that was not calculated before
         if use_bootstrap:
             bl = bootstrap_loess(ls)
-            bl.calc_loess_stderror_by_bootstrap(newdata=xs_pred, K=K)
+            bl.calc_loess_stderror_by_bootstrap(newdata=xs_pred, K=K, rng=rng)
             conf = bl.confidence()
             stderr_values = bl.stderr
         else:

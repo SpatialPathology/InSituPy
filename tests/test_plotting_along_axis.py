@@ -203,14 +203,6 @@ def test_adata_keyword_is_deprecated_alias(tmp_path):
         cell_abundance_along_axis(adata, adata=adata, axis=KW["axis"], save_only=True)
 
 
-def test_experiment_input_not_implemented():
-    exp = InSituExperiment()
-    with pytest.raises(NotImplementedError, match="342"):
-        cell_abundance_along_axis(exp, axis=KW["axis"], save_only=True)
-    with pytest.raises(NotImplementedError, match="342"):
-        cell_expression_along_axis(exp, genes=["g0"], **KW)
-
-
 def test_unsupported_input_type_raises():
     with pytest.raises(TypeError):
         cell_abundance_along_axis(pd.DataFrame(), axis=KW["axis"], save_only=True)
@@ -232,8 +224,8 @@ def test_fit_reg_defaults_and_fit_kwargs(monkeypatch):
     cell_expression_along_axis(adata, genes=["g0"], fit_reg=True, **KW)
     cell_expression_along_axis(adata, genes=["g0"], fit_reg=True, fit_kwargs={"K": 7, "stderr": False}, **KW)
     # fast bootstrap standard error by default, user options override
-    assert calls[0] == {"loess_bootstrap": True, "K": 100, "nsteps": 100}
-    assert calls[1] == {"loess_bootstrap": True, "K": 7, "nsteps": 100, "stderr": False}
+    assert calls[0] == {"loess_bootstrap": True, "K": 100, "nsteps": 100, "random_state": 0}
+    assert calls[1] == {"loess_bootstrap": True, "K": 7, "nsteps": 100, "random_state": 0, "stderr": False}
 
 
 def test_fit_reg_default_fit_on_20k_cells(tmp_path):
@@ -258,4 +250,138 @@ def test_fit_reg_without_confidence_band(tmp_path):
         _make_adata(n=500), genes=["g0"], fit_reg=True,
         fit_kwargs={"stderr": False}, savepath=out, **KW,
     )
+    assert out.exists()
+
+
+# ---- InSituExperiment input ----
+
+def _make_exp(n=3, scale=None, names=None):
+    exp = InSituExperiment()
+    for i in range(n):
+        ad = _make_adata(seed=i)
+        if scale is not None:
+            ad.X = ad.X * scale[i]
+        xd = _make_xd(ad)
+        xd.sample_id = f"s{i}" if names is None else names[i]
+        exp._data.append(xd)
+    exp._metadata = pd.DataFrame({"uid": [f"u{i}" for i in range(n)]})
+    return exp
+
+
+def _capture(monkeypatch):
+    import insitupy.plotting.expression_along_axis as mod
+
+    captured = {}
+    monkeypatch.setattr(mod, "save_and_show_figure", lambda fig, **kw: captured.update(fig=fig))
+    return captured
+
+
+def test_experiment_samples_layout_makes_one_subfigure_per_sample(monkeypatch):
+    cap = _capture(monkeypatch)
+    cell_expression_along_axis(_make_exp(3), genes=GENES[:2], **KW)
+    fig = cap["fig"]
+    assert len(fig.subfigs) == 3
+    assert [sf._suptitle.get_text() for sf in fig.subfigs] == ["s0", "s1", "s2"]
+
+
+def test_experiment_name_column_and_duplicate_names(monkeypatch):
+    cap = _capture(monkeypatch)
+    cell_expression_along_axis(_make_exp(2), genes=["g0"], name_column="uid", **KW)
+    assert [sf._suptitle.get_text() for sf in cap["fig"].subfigs] == ["u0", "u1"]
+    plt.close("all")
+    cell_expression_along_axis(_make_exp(2, names=["same", "same"]), genes=["g0"], **KW)
+    assert [sf._suptitle.get_text() for sf in cap["fig"].subfigs] == ["same (0)", "same (1)"]
+
+
+def test_experiment_scaling_is_joint():
+    from insitupy.plotting.expression_along_axis import _prepare_expression_data, _resolve_tables
+
+    exp = _make_exp(2, scale=[1.0, 2.0])
+    df = _prepare_expression_data(
+        _resolve_tables(exp, None), ["g0"], cell_type_column="cell_type", cell_type="A",
+        axis=KW["axis"], xlim=(0, np.inf), min_expression=0, layer=None,
+    )
+    assert df.loc["s1", "g0"].max() == pytest.approx(1.0)
+    assert df.loc["s0", "g0"].max() == pytest.approx(0.5, abs=0.1)
+
+
+def test_experiment_pooled_fits_once_per_sample_and_gene(monkeypatch):
+    import insitupy.plotting.expression_along_axis as mod
+
+    calls = []
+
+    def fake_fit(xs, ys, **kw):
+        calls.append(len(xs))
+        x = np.linspace(xs.min(), xs.max(), 5)
+        return pd.DataFrame({"x": x, "y_pred": 0.5, "std": np.nan,
+                             "conf_lower": np.nan, "conf_upper": np.nan})
+
+    monkeypatch.setattr(mod, "smooth_fit", fake_fit)
+    cap = _capture(monkeypatch)
+    cell_expression_along_axis(_make_exp(3), genes=GENES[:2], fit_reg=True, layout="pooled", **KW)
+    assert len(calls) == 3 * 2
+    assert len(cap["fig"].subfigs) == 0
+
+
+def test_experiment_pooled_runs_with_kde(tmp_path):
+    out = tmp_path / "pooled.png"
+    cell_expression_along_axis(_make_exp(2), genes=["g0"], layout="pooled", kde=True,
+                               savepath=out, **KW)
+    assert out.exists()
+
+
+def test_experiment_layer_missing_in_some_samples_warns(tmp_path):
+    exp = _make_exp(3)
+    exp._data[1].cells.add_celldata(cd=CellData(table=_make_adata(seed=9), boundaries=None), key="extra")
+    exp._data[0].cells.add_celldata(cd=CellData(table=_make_adata(seed=8), boundaries=None), key="extra")
+    with pytest.warns(UserWarning, match="s2"):
+        cell_expression_along_axis(exp, genes=["g0"], cells_layer="extra",
+                                   savepath=tmp_path / "a.png", **KW)
+    with pytest.raises(ValueError, match="No sample"):
+        cell_expression_along_axis(exp, genes=["g0"], cells_layer="nope", **KW)
+
+
+def test_experiment_gene_missing_in_one_sample_names_it():
+    exp = _make_exp(2)
+    exp._data[1].cells["main"].table.var_names = ["g0", "g1", "other"]
+    with pytest.raises(KeyError, match="s1"):
+        cell_expression_along_axis(exp, genes=["g2"], **KW)
+
+
+def test_experiment_view_input(tmp_path):
+    exp = _make_exp(3)
+    cell_expression_along_axis(exp[:2], genes=["g0"], savepath=tmp_path / "e.png", **KW)
+    cell_abundance_along_axis(exp[:2], axis=KW["axis"], save_only=True, savepath=tmp_path / "a.png")
+    assert (tmp_path / "e.png").exists() and (tmp_path / "a.png").exists()
+
+
+def test_experiment_abundance_samples_layout_and_colors(monkeypatch):
+    import insitupy.plotting.expression_along_axis as mod
+
+    cap = {}
+    monkeypatch.setattr(mod, "save_and_show_figure", lambda fig, **kw: cap.update(fig=fig))
+    exp = _make_exp(3)
+    cell_abundance_along_axis(exp, axis=KW["axis"], groupby="cell_type", multiple="layer",
+                              save_only=True)
+    fig = cap["fig"]
+    axs = [ax for ax in fig.axes if ax.get_visible()]
+    assert [ax.get_title() for ax in axs] == ["s0", "s1", "s2"]
+    # one category has the same bar color in every panel
+    from matplotlib.colors import to_hex
+
+    def first_color(ax):
+        return {to_hex(p.get_facecolor()[:3]) for p in ax.patches}
+
+    assert first_color(axs[0]) == first_color(axs[1]) == first_color(axs[2])
+    assert len(first_color(axs[0])) == 2
+
+
+def test_experiment_abundance_pooled(tmp_path):
+    exp = _make_exp(2)
+    with pytest.raises(ValueError, match="one hue"):
+        cell_abundance_along_axis(exp, axis=KW["axis"], groupby="cell_type", layout="pooled",
+                                  save_only=True)
+    out = tmp_path / "p.png"
+    cell_abundance_along_axis(exp, axis=KW["axis"], layout="pooled", multiple="layer",
+                              stat="density", save_only=True, savepath=out)
     assert out.exists()
