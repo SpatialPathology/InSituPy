@@ -99,7 +99,7 @@ def calc_distance_of_cells_from(
         default_key = annotation_name
     else:
         ct_col, ct_value = cell_type_tuple
-        ct_values = [ct_value] if isinstance(ct_value, str) else list(ct_value)
+        ct_values = list(ct_value) if pd.api.types.is_list_like(ct_value) else [ct_value]
         target_label = f'cell type "{"+".join(map(str, ct_values))}" (obs column "{ct_col}")'
         default_key = "+".join(map(str, ct_values))
 
