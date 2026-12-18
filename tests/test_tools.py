@@ -469,7 +469,9 @@ class TestCalcDistanceOfCellsFrom:
                 "color": ["#ff0000", "#0000ff"],
             }
         )
-        xd._regions.add_data(data=zones_gdf, key="zones", scale_factor=1.0)
+        # overlapping regions are legacy data (e.g. a saved project) and only load with a warning
+        with pytest.warns(UserWarning, match="overlap"):
+            xd._regions.add_data(data=zones_gdf, key="zones", scale_factor=1.0, _overlap="warn")
 
         # place one cell inside the overlap of A and B
         xd.cells.table.obsm["spatial"][0] = [7.0, 7.0]

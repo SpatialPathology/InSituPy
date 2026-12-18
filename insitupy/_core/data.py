@@ -1521,6 +1521,10 @@ class InSituData:
         Use this to load region geometries from files not originally saved by
         InSituPy (e.g. GeoJSON exports).
 
+        A region key partitions the tissue: regions within one key must not
+        overlap (annotations = what is there, regions = how the slide is
+        divided). Put nested or overlapping areas into separate keys.
+
         Args:
             files: Path or list of paths to region files.
             keys: Key or list of keys to assign to each file.  Must have the
@@ -1530,7 +1534,8 @@ class InSituData:
             verbose: If ``True``, log progress. Defaults to ``False``.
 
         Raises:
-            ValueError: If *files* and *keys* have different lengths.
+            ValueError: If *files* and *keys* have different lengths, or if
+                regions within one key overlap by more than 1 µm².
         """
         if verbose:
             logger.info("Importing regions...")

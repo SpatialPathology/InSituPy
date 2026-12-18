@@ -188,6 +188,7 @@ class ShapesData(DeepCopyMixin):
                  uid_col: str | None = None,
                  name_col: str | None = None,
                  color_col: str | None = None,
+                 _overlap: Literal["raise", "warn"] = "raise",
                    ):
         """Add shape data from a file or dataframe to the ShapesData object.
 
@@ -229,6 +230,10 @@ class ShapesData(DeepCopyMixin):
                 colour.  Renamed to ``self._color_col`` on import.  Falls
                 back to ``self._color_col`` (typically ``"color"``) when
                 ``None``.
+            _overlap: Private. Only relevant for :class:`RegionsData`: how an
+                overlap between regions of one key is handled. ``"raise"``
+                (default) raises :exc:`ValueError`, ``"warn"`` only warns
+                (used when reading saved projects and for napari syncs).
         """
         if scale_factor is None:
             raise ValueError(
@@ -335,6 +340,8 @@ class ShapesData(DeepCopyMixin):
                     else:
                         warnings.warn(_skip_msg, UserWarning, stacklevel=2)
 
+            self._check_new_dataframe(annot_df, key=key, overlap=_overlap, in_napari=in_napari)
+
             # check that the dataframe is not empty
             if len(annot_df) > 0:
                 # add dataframe to ShapesData object
@@ -350,6 +357,10 @@ class ShapesData(DeepCopyMixin):
                         _show_func(f"Added {new_n - old_n} new {self._shape_name} to {existing_str}key '{key}'")
                     else:
                         _show_func(f"Updated {self._shape_name} to {existing_str}key '{key}'")
+
+    def _check_new_dataframe(self, annot_df, key: str, overlap: str, in_napari: bool) -> None:
+        """Hook for subclass checks on the final dataframe of a key, run before it is stored."""
+        return None
 
     def crop(self,
              shape,
@@ -651,6 +662,15 @@ class RegionsData(ShapesData):
     :class:`~shapely.geometry.Polygon` geometries are accepted, and no
     forbidden-name list is applied.
 
+    **Partition model.** A region key partitions the tissue: regions within
+    one key must not overlap, so each cell gets at most one region label per
+    key. Annotations describe what is there (labels may overlap); regions
+    describe how the slide is divided. Nested or overlapping areas belong
+    into different region keys (overlap across keys is never checked).
+    Adding regions that overlap within a key by more than 1 µm² raises a
+    :exc:`ValueError`; touching regions and slivers up to 1 µm² are fine.
+    Saved projects with overlapping regions still load (with a warning).
+
     Args:
         files: Optional list of file paths to load on construction.
         keys: Keys to assign to each file.  Required when ``files`` is given.
@@ -685,6 +705,21 @@ class RegionsData(ShapesData):
             color_col=color_col,
             uid_col=uid_col,
             )
+
+    def _check_new_dataframe(self, annot_df, key: str, overlap: str, in_napari: bool) -> None:
+        """Raise or warn if regions of ``key`` overlap (partition model)."""
+        from insitupy.utils.geo import _format_region_overlaps, _region_overlaps
+
+        overlaps = _region_overlaps(annot_df, name_col=self._name_col)
+        if not overlaps:
+            return
+        msg = _format_region_overlaps(overlaps, key=key)
+        if overlap == "raise":
+            raise ValueError(msg)
+        if in_napari and WITH_NAPARI:
+            show_warning(msg)
+        else:
+            warnings.warn(msg, UserWarning, stacklevel=4)
 
     @classmethod
     def read(cls, path, scale_factor=None):

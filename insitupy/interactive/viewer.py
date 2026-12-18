@@ -323,7 +323,8 @@ if WITH_NAPARI:
                 key=annot_key,
                 scale_factor=scale[0],
                 verbose=True,
-                in_napari=True
+                in_napari=True,
+                _overlap="warn",  # do not interrupt drawing
                 )
         else:
             show_info(f"No geometries found in layer {layer.name}.")
