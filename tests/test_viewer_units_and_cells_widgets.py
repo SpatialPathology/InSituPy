@@ -239,6 +239,43 @@ class TestCellsKeyCombo:
         assert layer_type == "points"
         assert kwargs["name"] == f"main-{viewer_config.genes[0]}"
 
+    def test_empty_key_box_shows_hint_not_null_text(self, widgets):
+        native = widgets.show_cells.key.native
+        assert widgets.show_cells.key.value is None
+        assert native.currentText() == ""
+        assert native.lineEdit().placeholderText()
+        assert widgets.show_cells.call_button.enabled is False
+
+    def test_text_cleared_again_after_resetting_value_to_none(self, widgets, viewer_config):
+        native = widgets.show_cells.key.native
+        widgets.show_cells.key.value = viewer_config.genes[0]
+        assert native.currentText() == viewer_config.genes[0]
+
+        widgets.show_cells.key.value = None
+        assert native.currentText() == ""
+
+    def test_text_empty_after_key_type_switch(self, widgets, viewer_config):
+        native = widgets.show_cells.key.native
+        widgets.show_cells.key.value = viewer_config.genes[0]
+
+        widgets.show_cells.key_type.value = "obs"
+        assert widgets.show_cells.key.value is None
+        assert native.currentText() == ""
+
+    def test_text_empty_after_show_refresh(self, widgets, viewer_config):
+        native = widgets.show_cells.key.native
+        widgets.show_cells.key.value = viewer_config.genes[0]
+
+        widgets.show_cells.call_button.clicked.emit()
+        assert native.currentText() == ""
+        assert widgets.show_cells.key.value is None
+
+    def test_reselecting_null_item_clears_text(self, widgets):
+        native = widgets.show_cells.key.native
+        native.lineEdit().setText("abc")
+        native.activated.emit(0)
+        assert native.currentText() == ""
+
 
 class TestUnitsWidget:
     def test_units_key_choices_match_data_units_keys(self, widgets, xdata):

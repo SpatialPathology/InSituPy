@@ -723,18 +723,36 @@ if WITH_NAPARI:
 
             # Make the cells "Key" combo searchable with a substring, case-insensitive
             # completer (mirrors the Transcript Viewer / units "Gene" field behavior).
+            def _clear_null_text(widget, *_):
+                # The null item ("-----") stays in the combo (value None), but its text
+                # must not show in the editable line, so the user can type right away.
+                native = getattr(widget, 'native', None)
+                if (
+                    isinstance(native, QComboBox)
+                    and native.isEditable()
+                    and widget.value is None
+                ):
+                    native.lineEdit().clear()
+
             def _make_combo_searchable(widget, choices):
                 native = getattr(widget, 'native', None)
                 if isinstance(native, QComboBox):
                     native.setEditable(True)
+                    native.lineEdit().setPlaceholderText("Type or choose a key...")
                     native.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
                     completer = QCompleter([str(c) for c in choices])
                     completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
                     completer.setFilterMode(Qt.MatchContains)
                     completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
                     native.setCompleter(completer)
+                    _clear_null_text(widget)
 
             _make_combo_searchable(show_cells_widget.key, viewer_config.genes)
+            # Re-selecting "-----" while the value is already None emits no `changed`;
+            # connect once here (not in _make_combo_searchable, which runs on every refresh).
+            show_cells_widget.key.native.activated.connect(
+                lambda _idx: _clear_null_text(show_cells_widget.key)
+            )
 
             # Disabled until a valid "Key" or "Recent" selection makes "Show" actionable
             def _cells_show_enabled():
@@ -746,6 +764,7 @@ if WITH_NAPARI:
 
             @show_cells_widget.key.changed.connect
             def _on_cells_key_changed(event=None):
+                _clear_null_text(show_cells_widget.key)
                 show_cells_widget.call_button.enabled = _cells_show_enabled()
 
             @show_cells_widget.recent.changed.connect
