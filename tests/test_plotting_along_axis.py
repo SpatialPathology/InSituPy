@@ -232,8 +232,8 @@ def test_fit_reg_defaults_and_fit_kwargs(monkeypatch):
     cell_expression_along_axis(adata, genes=["g0"], fit_reg=True, **KW)
     cell_expression_along_axis(adata, genes=["g0"], fit_reg=True, fit_kwargs={"K": 7, "stderr": False}, **KW)
     # fast bootstrap standard error by default, user options override
-    assert calls[0] == {"loess_bootstrap": True, "K": 100, "nsteps": 100}
-    assert calls[1] == {"loess_bootstrap": True, "K": 7, "nsteps": 100, "stderr": False}
+    assert calls[0] == {"loess_bootstrap": True, "K": 100, "nsteps": 100, "random_state": 0}
+    assert calls[1] == {"loess_bootstrap": True, "K": 7, "nsteps": 100, "random_state": 0, "stderr": False}
 
 
 def test_fit_reg_default_fit_on_20k_cells(tmp_path):

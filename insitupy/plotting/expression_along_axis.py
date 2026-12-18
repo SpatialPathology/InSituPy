@@ -31,7 +31,9 @@ logger = logging.getLogger(__name__)
 # Defaults for the LOESS fit in `cell_expression_along_axis`. The analytic LOESS standard error
 # scales badly with the number of cells (about 10 s for 20k cells, native crash for 100k), the
 # bootstrap standard error takes below 1 s for 20k and a few seconds for 100k cells.
-_FIT_DEFAULTS = {"loess_bootstrap": True, "K": 100, "nsteps": 100}
+# The seed makes the confidence band identical between runs (`fit_kwargs={"random_state": None}`
+# switches it off).
+_FIT_DEFAULTS = {"loess_bootstrap": True, "K": 100, "nsteps": 100, "random_state": 0}
 
 
 def _accept_adata_alias(func):
@@ -134,12 +136,15 @@ def cell_expression_along_axis(
             main layer is used. Must be None for `AnnData` input.
         layer: Key in `.layers` of the cell table to read expression values from. If None, `.X` is used.
         fit_kwargs: Options forwarded to :func:`insitupy.utils._regression.smooth_fit` when
-            `fit_reg=True`, overriding the defaults `{"loess_bootstrap": True, "K": 100, "nsteps": 100}`.
+            `fit_reg=True`, overriding the defaults
+            `{"loess_bootstrap": True, "K": 100, "nsteps": 100, "random_state": 0}`.
             The default bootstrap standard error keeps the fit fast for many cells (the analytic
             standard error, `{"loess_bootstrap": False}`, takes about 10 s for 20k cells and
             fails for 100k cells). Useful keys: `K` (number of bootstrap cycles), `nsteps`
             (number of prediction points), `stderr=False` (no confidence band, fastest),
-            `loess_bootstrap=False` (analytic standard error, slow for many cells).
+            `loess_bootstrap=False` (analytic standard error, slow for many cells), `random_state`
+            (seed of the bootstrap, default 0 so that the band is the same on every run; `None` for
+            an unseeded band).
 
     Returns:
         None: Displays and/or saves the generated figure.
