@@ -344,7 +344,8 @@ def _read_shapesdata(
     for k, f in files_dict.items():
         data.add_data(
             data=f, key=k,
-            scale_factor=scale_factor
+            scale_factor=scale_factor,
+            _overlap="warn",  # legacy projects with overlapping regions must still load
             )
 
     # overwrite metadata

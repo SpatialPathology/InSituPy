@@ -5488,9 +5488,14 @@ class InSituExperiment:
                     region_key: str,
                     region_names: list[str] | str | None = None,
                     lazy: bool = False,
-                    detach_transcripts: bool = True
+                    detach_transcripts: bool = True,
+                    on_overlap: Literal["error", "warn", "ignore"] = "error",
                     ):
         """Creates an `InSituExperiment` object from specified regions in the given `InSituData`.
+
+        A region key partitions the tissue, so every cell should end up in at most one
+        sample. Regions that overlap within the key (by more than 1 µm²) would put the
+        cells in the overlap into several samples; this is checked before cropping.
 
         Args:
             data (InSituData): The input data containing regions to extract.
@@ -5506,10 +5511,21 @@ class InSituExperiment:
                 then applied directly on the shared pandas DataFrame. Set to ``False``
                 to let ``crop()`` handle transcripts normally (useful for benchmarking
                 or if detaching causes unexpected side-effects).
+            on_overlap (Literal["error", "warn", "ignore"]): What to do if the selected
+                regions overlap within ``region_key``. ``"error"`` (default) raises a
+                ``ValueError``, ``"warn"`` warns and puts cells in the overlap into
+                several samples, ``"ignore"`` proceeds silently.
 
         Returns:
             InSituExperiment: An instance containing the cropped data and metadata for the specified regions.
+
+        Raises:
+            ValueError: If ``on_overlap="error"`` and selected regions overlap, or if
+                ``on_overlap`` is not one of the allowed values.
         """
+        if on_overlap not in ("error", "warn", "ignore"):
+            raise ValueError(f"`on_overlap` must be 'error', 'warn' or 'ignore', got {on_overlap!r}.")
+
         # Retrieve the regions dataframe
         region_df = data.regions[region_key]
 
@@ -5519,6 +5535,16 @@ class InSituExperiment:
         else:
             # make sure region_names is a list
             region_names = convert_to_list(region_names)
+
+        # a region key is a partition: overlapping regions would duplicate cells across samples
+        if on_overlap != "ignore":
+            from insitupy.utils.geo import _format_region_overlaps, _region_overlaps
+            overlaps = _region_overlaps(region_df, names=region_names)
+            if overlaps:
+                msg = _format_region_overlaps(overlaps, key=region_key)
+                if on_overlap == "error":
+                    raise ValueError(msg + " Or pass on_overlap='warn' to put the cells in the overlap into several samples.")
+                warnings.warn(msg, UserWarning, stacklevel=2)
 
         # When lazy=False, load transcripts into memory.
         # When detach_transcripts=True: compute directly to pandas and detach from

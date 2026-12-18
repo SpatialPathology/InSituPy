@@ -72,7 +72,7 @@ not need to have all of them.
 | `units`       | The complement of `cells`: measurement spots or groups of cells that are not single cells, for example Visium spots or niches (e.g. vessels or peritumoral regions) | Combine spot-based and single-cell data and create pseudobulk data from niches.                      |
 | `transcripts` | The position of every single detected RNA molecule and its identity.                                 | Check where a gene is expressed at the highest resolution, or run another method that assigns the molecules to cells |
 | `annotations` | Shapes that a person drew or imported, for example from QuPath: a tumor area, a lymph node, single points of interest | Ask "which cells are inside the tumor?"                                                              |
-| `regions`     | Larger areas of the tissue, for example the separate tissue pieces on one slide                      | Separate multiple samples that were measured together on one slide.                                  |
+| `regions`     | Larger, non-overlapping areas of the tissue (a key partitions the slide), for example the separate tissue pieces on one slide | Separate multiple samples that were measured together on one slide.                                  |
 
 InSituPy uses one shared coordinate system in physical units, **micrometres (µm)**, for all
 modalities. Positions of cells, molecules and annotations are stored in µm directly. Images keep

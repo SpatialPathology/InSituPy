@@ -672,3 +672,24 @@ class TestShapesWithoutColorColumn:
             assert all(list(c) == RED for c in colors)
         # the caller's GeoDataFrames are not modified
         assert [list(e.columns) for e in inputs] == columns_before
+
+
+# ── Overlapping regions from SpatialData only warn (regions partition model) ───
+
+class TestSpatialDataOverlappingRegions:
+    def test_overlapping_regions_round_trip_warns_and_loads(self):
+        """A legacy project with overlapping regions must stay loadable after a
+        SpatialData round trip: the import warns instead of raising."""
+        from shapely.geometry import box
+
+        from insitupy.spatialdata.convert import convert_from_spatialdata
+
+        xd = make_insitudata(n_cells=2)
+        gdf = poly_gdf("r1", "r2")
+        gdf["geometry"] = [box(0, 0, 20, 20), box(10, 0, 30, 20)]
+        xd.regions.add_data(data=gdf, key="roi", scale_factor=1.0, _overlap="warn")
+
+        sdata = convert_to_spatialdata(xd)
+        with pytest.warns(UserWarning, match="overlap"):
+            back = convert_from_spatialdata(sdata)
+        assert len(back.regions["roi"]) == 2
