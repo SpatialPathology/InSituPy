@@ -418,6 +418,83 @@ class TestCalcDistanceOfCellsFrom:
         with pytest.raises(ValueError, match="annotation_tuple"):
             calc_distance_of_cells_from(xd, annotation_tuple=None)
 
+    @staticmethod
+    def _xd_with_coords(types, xs, ys=None):
+        n = len(types)
+        obs = pd.DataFrame({"celltype": types}, index=pd.Index([f"c{i}" for i in range(n)]))
+        table = AnnData(
+            X=np.ones((n, 2)), obs=obs,
+            var=pd.DataFrame(index=pd.Index(["g0", "g1"])),
+        )
+        table.obsm["spatial"] = np.column_stack(
+            [xs, ys if ys is not None else np.zeros(n)]
+        ).astype(float)
+        xd = InSituData(
+            path=None, metadata=None, slide_id="t", sample_id="s",
+            method_name="t", method_params={},
+        )
+        xd.cells.add_celldata(cd=CellData(table=table, boundaries=None), key="main", is_main=True)
+        return xd
+
+    def test_cell_type_distance_known_values(self):
+        xd = self._xd_with_coords(["A", "A", "A", "B", "B"], [0, 10, 30, 100, 103])
+        calc_distance_of_cells_from(xd, cell_type_tuple=("celltype", "A"))
+        calc_distance_of_cells_from(xd, cell_type_tuple=("celltype", "B"))
+        d = xd.cells.table.obsm["distance_from"]
+        np.testing.assert_allclose(d["A"].to_numpy(), [10, 10, 20, 70, 73])
+        np.testing.assert_allclose(d["B"].to_numpy(), [100, 90, 70, 3, 3])
+
+    def test_cell_type_distance_coincident_cells(self):
+        xd = self._xd_with_coords(["A", "A", "B"], [5, 5, 50])
+        calc_distance_of_cells_from(xd, cell_type_tuple=("celltype", "A"))
+        d = xd.cells.table.obsm["distance_from"]["A"].to_numpy()
+        np.testing.assert_allclose(d, [0, 0, 45])
+
+    def test_cell_type_single_target_gives_nan(self):
+        xd = self._xd_with_coords(["A", "B", "B"], [0, 10, 25])
+        calc_distance_of_cells_from(xd, cell_type_tuple=("celltype", "A"))
+        d = xd.cells.table.obsm["distance_from"]["A"].to_numpy()
+        assert np.isnan(d[0])
+        np.testing.assert_allclose(d[1:], [10, 25])
+
+    def test_cell_type_list_of_values(self):
+        xd = self._xd_with_coords(["A", "B", "C"], [0, 10, 40])
+        calc_distance_of_cells_from(xd, cell_type_tuple=("celltype", ["A", "B"]))
+        d = xd.cells.table.obsm["distance_from"]
+        assert "A+B" in d.columns
+        np.testing.assert_allclose(d["A+B"].to_numpy(), [10, 10, 30])
+
+    def test_cell_type_region_restricts_sources_only(self):
+        xd = self._xd_with_coords(["A", "B", "B", "B"], [0, 10, 20, 100])
+        zone = Polygon([(5, -5), (25, -5), (25, 5), (5, 5)])
+        gdf = gpd.GeoDataFrame(
+            {"id": ["z_0"], "name": ["z"], "geometry": [zone], "color": ["#ff0000"]}
+        )
+        xd._regions.add_data(data=gdf, key="zones", scale_factor=1.0)
+        calc_distance_of_cells_from(
+            xd, cell_type_tuple=("celltype", "A"), region_tuple=("zones", "z")
+        )
+        d = xd.cells.table.obsm["distance_from"]["A"].to_numpy()
+        # cells 1, 2 are inside the region and measure to the target outside it
+        np.testing.assert_allclose(d[1:3], [10, 20])
+        assert np.isnan(d[0]) and np.isnan(d[3])
+
+    def test_cell_type_unknown_column_or_value_raises(self):
+        xd = self._xd_with_coords(["A", "B"], [0, 1])
+        with pytest.raises(KeyError):
+            calc_distance_of_cells_from(xd, cell_type_tuple=("nope", "A"))
+        with pytest.raises(ValueError, match="No cell"):
+            calc_distance_of_cells_from(xd, cell_type_tuple=("celltype", "Z"))
+
+    def test_annotation_and_cell_type_both_or_none_raises(self):
+        xd = self._xd_with_coords(["A", "B"], [0, 1])
+        with pytest.raises(ValueError, match="exactly one"):
+            calc_distance_of_cells_from(xd)
+        with pytest.raises(ValueError, match="exactly one"):
+            calc_distance_of_cells_from(
+                xd, annotation_tuple=("k", "n"), cell_type_tuple=("celltype", "A")
+            )
+
     def test_distance_stored_in_obsm(self):
         xd = _make_insitudata_with_celltypes()
 
