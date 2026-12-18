@@ -1347,13 +1347,20 @@ def _build_regions_into_insitudata(
     regions_elements: dict[str, tuple[str, object]],
     verbose: bool = True,
     ) -> None:
-    """Reconstruct ``REGIONS.<key>`` elements into an :class:`InSituData`."""
+    """Reconstruct ``REGIONS.<key>`` elements into an :class:`InSituData`.
+
+    Overlapping regions within one key only warn here, like reading a saved
+    project: a store exported from a legacy InSituPy project must stay loadable.
+    ``InSituExperiment.from_regions`` still refuses overlaps by default.
+    """
     uncolored = []
     for key, (_elem_type, elem) in regions_elements.items():
         elem, filled = _fill_default_shape_color(elem, data.regions._color_col)
         if filled:
             uncolored.append(key)
-        data.regions.add_data(data=elem, key=key, scale_factor=1.0, verbose=verbose)
+        data.regions.add_data(
+            data=elem, key=key, scale_factor=1.0, verbose=verbose, _overlap="warn"
+        )
     if uncolored and verbose:
         logger.info(f"No color column in SpatialData regions {uncolored}; using red.")
 
