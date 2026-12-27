@@ -30,7 +30,10 @@ dependencies = [
     # "fiona>=1.10.1",
     "openpyxl (>=3.1.2,<4.0.0)",
     "xmltodict>=0.13.0",
-    "zarr (>=3.2.1,<4.0.0)",
+    # 3.5.0 requests byte ranges, which tifffile <=2026.12.12 rejects -> NotImplementedError when
+    # reading OME-TIFF images (cgohlke/tifffile#339). Temporary: fixed in the next tifffile
+    # release; then raise the tifffile minimum and allow zarr <4.0.0 again.
+    "zarr (>=3.2.1,<3.5.0)",
     # <2026.5.2 imports zarr.core.chunk_grids.RegularChunkGrid, removed in zarr's 3.2.0
     # ChunkGrid refactor -> ImportError on aszarr=True reads. 2026.5.2 reworked ZarrTiffStore
     # for the new API and requires zarr>=3.2.0.
