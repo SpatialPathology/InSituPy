@@ -32,6 +32,7 @@ if WITH_NAPARI:
             static_canvas (FigureCanvas): A static canvas used for rendering legends or overlays.
             recent_selections (list): A list of recently selected items in the viewer.
             verbose (bool): Flag to enable verbose output.
+            panels (list): The InSituPy dock widgets of the viewer (see `_docks.py`).
             _removal_tracker (list): Internal tracker for removed elements.
             _auto_set_uid (bool): Flag to automatically set UIDs for added shapes.
 
@@ -67,6 +68,7 @@ if WITH_NAPARI:
             'region_colors',
             '_annot_point_color_idx',
             '_region_color_idx',
+            'panels',
         ]
 
         def __init__(self, data, cells_layer=None):
@@ -104,6 +106,9 @@ if WITH_NAPARI:
             self.region_colors: dict = {}
             self._annot_point_color_idx: int = 0
             self._region_color_idx: int = 0
+
+            # docked widgets, kept so that "Reset Widgets" can restore them
+            self.panels: list = []
 
             # Initialize masks, key_dict, and pixel_size
             self.refresh_variables()
