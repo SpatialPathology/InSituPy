@@ -48,6 +48,7 @@ if WITH_NAPARI:
 
     from insitupy.interactive._callbacks import _update_colorlegend
     from insitupy.interactive._configs import _get_viewer_uid, config_manager
+    from insitupy.interactive._docks import create_panels, dock_panels
     from insitupy.interactive._layers import (
         _apply_colors_from_features,
         _create_points_layer,
@@ -281,8 +282,23 @@ if WITH_NAPARI:
     def _add_widgets_to_viewer(
         data: "InSituData",
         viewer: napari.Viewer,
-        widgets_max_width: int = 500
-        ):
+        widgets_max_width: int = 500,
+        show_transcripts: bool = True,
+        transcript_lazy_loading: bool = True,
+        transcript_config: TranscriptViewerConfig | None = None,
+        transcript_background: Literal["dark", "light"] = "dark",
+        ) -> None:
+        """Create all InSituPy widgets and dock them in the napari window.
+
+        Args:
+            data: InSituData object shown in the viewer.
+            viewer: The napari viewer instance.
+            widgets_max_width: Maximum width of the widgets in pixels.
+            show_transcripts: Whether to add the transcript viewer (if there are transcripts).
+            transcript_lazy_loading: If True, use lazy loading mode for large datasets.
+            transcript_config: Configuration for the transcript viewer widget.
+            transcript_background: Canvas background the transcript colors are chosen for.
+        """
         # get viewer configuration from configuration manager
         viewer_config = config_manager[_get_viewer_uid(viewer)]
 
@@ -300,37 +316,35 @@ if WITH_NAPARI:
             viewer_config=viewer_config
             )
 
-        # add widgets to napari window
-        if select_data is not None:
-            viewer.window.add_dock_widget(select_data, name="Select data", area="right", tabify=False)
-            select_data.max_height = 80
-            select_data.max_width = widgets_max_width
+        transcript_widget = None
+        if show_transcripts and data.transcripts is not None:
+            transcript_widget = create_transcript_viewer_widget(
+                viewer=viewer,
+                transcripts=data.transcripts,
+                lazy_loading=transcript_lazy_loading,
+                config=transcript_config,
+                viewer_config=viewer_config,
+                background=transcript_background,
+            )
 
-        if show_cells_widget is not None:
-            viewer.window.add_dock_widget(show_cells_widget, name="Show cells", area="right", tabify=False)
-            show_cells_widget.max_height = 200
-            show_cells_widget.max_width = widgets_max_width
-
-        if show_units_widget is not None:
-            viewer.window.add_dock_widget(show_units_widget, name="Show spatial units", area="right", tabify=True)
-            show_units_widget.max_width = widgets_max_width
-
-        if show_boundaries_widget is not None:
-            viewer.window.add_dock_widget(show_boundaries_widget, name="Show boundaries", area="right", tabify=False)
-            show_boundaries_widget.max_width = widgets_max_width
-
-        if locate_cells_widget is not None:
-            viewer.window.add_dock_widget(locate_cells_widget, name="Navigate to cell", area="right", tabify=False)
-            locate_cells_widget.max_width = widgets_max_width
-
-        if filter_cells_widget is not None:
-            viewer.window.add_dock_widget(filter_cells_widget, name="Filter cells", area="right", tabify=True)
-            filter_cells_widget.max_height = 150
-            filter_cells_widget.max_width = widgets_max_width
-
-        # add unified geometries widget
-        viewer.window.add_dock_widget(geometries_widget, name="Geometries", area="right", tabify=True)
-        geometries_widget.max_width = widgets_max_width
+        # names, order, tabs and sizes are defined in insitupy.interactive._docks
+        viewer_config.panels = create_panels(
+            viewer=viewer,
+            widgets={
+                "Select data": select_data,
+                "Cells": show_cells_widget,
+                "Units": show_units_widget,
+                "Transcripts": transcript_widget,
+                "Boundaries": show_boundaries_widget,
+                "Navigate to cell": locate_cells_widget,
+                "Filter cells": filter_cells_widget,
+                "Geometries": geometries_widget,
+                "Utilities": UtilityButtonsWidget(),
+                "Color legend": ColorLegendWidget(static_canvas=viewer_config.static_canvas),
+            },
+            max_width=widgets_max_width,
+        )
+        dock_panels(viewer, viewer_config.panels)
 
 
     def _add_events_to_viewer(viewer: napari.Viewer):
@@ -467,74 +481,6 @@ if WITH_NAPARI:
         # Connect the function to any new layers added to the viewer
         viewer.layers.events.inserted.connect(connect_to_all_shapes_layers)
 
-    def _add_color_legend_to_viewer(viewer: napari.Viewer):
-        config = config_manager[_get_viewer_uid(viewer)]
-        color_legend_widget = ColorLegendWidget(static_canvas=config.static_canvas)
-        viewer.window.add_dock_widget(color_legend_widget, area='left', name='Color legend')
-
-    def _add_buttons_to_viewer(viewer: napari.Viewer, widgets_max_width: int = 500):
-        # create combined utility buttons widget
-        utility_buttons = UtilityButtonsWidget(widgets_max_width=widgets_max_width)
-
-        # add the combined widget to viewer
-        viewer.window.add_dock_widget(utility_buttons, area='right', name="Utilities")
-
-    def _add_transcript_viewer_to_viewer(
-        data: "InSituData",
-        viewer: napari.Viewer,
-        lazy_loading: bool = True,
-        transcript_config: TranscriptViewerConfig | None = None,
-        widgets_max_width: int = 500,
-        background: Literal["dark", "light"] = "dark",
-    ) -> None:
-        """Add transcript viewer widget to the napari viewer.
-
-        Args:
-            data: InSituData object containing transcript data.
-            viewer: The napari viewer instance.
-            lazy_loading: If True, use lazy loading mode for large datasets.
-            transcript_config: Configuration for the transcript viewer widget.
-            widgets_max_width: Maximum width of the widget in pixels.
-            background: Canvas background the transcript colors are chosen for.
-        """
-        if data.transcripts is None:
-            return
-
-        # Get viewer config for color legend integration
-        viewer_config = config_manager[_get_viewer_uid(viewer)]
-
-        transcript_widget = create_transcript_viewer_widget(
-            viewer=viewer,
-            transcripts=data.transcripts,
-            lazy_loading=lazy_loading,
-            config=transcript_config,
-            viewer_config=viewer_config,
-            background=background,
-        )
-        transcript_widget.setMaximumWidth(widgets_max_width)
-
-        # Add transcript viewer widget
-        transcript_dock = viewer.window.add_dock_widget(
-            transcript_widget,
-            area='right',
-            name="Transcript Viewer",
-            tabify=False  # Don't auto-tabify, we'll manually tabify with "Show cells"
-        )
-
-        # Explicitly tabify with "Show cells" widget if it exists
-        main_window = viewer.window._qt_window
-        show_cells_dock = None
-        for dock in main_window.findChildren(type(transcript_dock)):
-            if dock.windowTitle() == "Show cells":
-                show_cells_dock = dock
-                break
-
-        if show_cells_dock is not None:
-            main_window.tabifyDockWidget(show_cells_dock, transcript_dock)
-            # Ensure "Show cells" tab is active (first tab)
-            show_cells_dock.raise_()
-
-
     def _show(
         data: "InSituData",
         keys: str | None = None,
@@ -587,31 +533,15 @@ if WITH_NAPARI:
         _add_widgets_to_viewer(
             data=data,
             viewer=current_viewer,
-            widgets_max_width=widgets_max_width
-        )
-
-        # TRANSCRIPT VIEWER
-        if show_transcripts and data.transcripts is not None:
-            _add_transcript_viewer_to_viewer(
-                data=data,
-                viewer=current_viewer,
-                lazy_loading=transcript_lazy_loading,
-                transcript_config=transcript_config,
-                widgets_max_width=widgets_max_width,
-                background=transcript_background,
-            )
-
-        # BUTTONS
-        _add_buttons_to_viewer(
-            viewer=current_viewer,
-            widgets_max_width=widgets_max_width
+            widgets_max_width=widgets_max_width,
+            show_transcripts=show_transcripts,
+            transcript_lazy_loading=transcript_lazy_loading,
+            transcript_config=transcript_config,
+            transcript_background=transcript_background,
         )
 
         # EVENTS
         _add_events_to_viewer(viewer=current_viewer)
-
-        # COLOR LEGEND
-        _add_color_legend_to_viewer(viewer=current_viewer)
 
         # NAPARI SETTINGS
         if scalebar:

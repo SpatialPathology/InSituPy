@@ -16,7 +16,7 @@ if WITH_NAPARI:
     from napari.utils import DirectLabelColormap
     from napari.utils.notifications import show_info, show_warning
     from pandas.api.types import is_numeric_dtype
-    from qtpy.QtCore import QSize, Qt
+    from qtpy.QtCore import QSize, Qt, QTimer
     from qtpy.QtGui import QFontMetrics
     from qtpy.QtWidgets import (
         QComboBox,
@@ -48,6 +48,7 @@ if WITH_NAPARI:
         _get_viewer_uid,
         config_manager,
     )
+    from insitupy.interactive._docks import dock_panels
     from insitupy.interactive._label_alignment import compute_label_cell_indices
     from insitupy.interactive._layers import (
         _create_points_layer,
@@ -1519,77 +1520,11 @@ if WITH_NAPARI:
 
 
 
-    class ResetWidgetsButton(QWidget):
-        """Button widget to reset/restore all closed widgets in the napari viewer."""
-
-        def __init__(self, widgets_max_width: int = 500):
-            super().__init__()
-            self.widgets_max_width = widgets_max_width
-            self.layout = QVBoxLayout()
-            self.setLayout(self.layout)
-
-            # create the reset button
-            self.reset_button = QPushButton("Reset Widgets")
-            self.reset_button.setToolTip("Restore all closed widgets")
-            self.reset_button.clicked.connect(self._reset_widgets)
-            self.layout.addWidget(self.reset_button)
-
-        def _reset_widgets(self):
-            """Re-add all widgets to the current napari viewer."""
-            viewer = napari.current_viewer()
-            if viewer is None:
-                show_warning("No active napari viewer found.")
-                return
-
-            viewer_config = config_manager[_get_viewer_uid(viewer)]
-
-            # Get list of currently open dock widget names
-            existing_widgets = set()
-            for dock_widget in viewer.window._dock_widgets.values():
-                existing_widgets.add(dock_widget.name)
-
-            # Initialize widgets
-            (
-                show_cells_widget,
-                locate_cells_widget,
-                geometries_widget,
-                show_boundaries_widget,
-                select_data,
-                filter_cells_widget,
-                show_units_widget,
-            ) = _initialize_widgets(
-                viewer=viewer,
-                viewer_config=viewer_config
-            )
-
-            # Define widgets to add with their properties
-            widgets_config = [
-                (select_data, "Select data", 80, False),
-                (show_cells_widget, "Show data", 170, False),
-                (show_units_widget, "Show spatial units", None, True),
-                (show_boundaries_widget, "Show boundaries", None, False),
-                (locate_cells_widget, "Navigate to cell", None, False),
-                (filter_cells_widget, "Filter cells", 150, True),
-                (geometries_widget, "Geometries", None, True),
-            ]
-
-            # Add widgets that are not already open
-            for widget, name, max_height, tabify in widgets_config:
-                if widget is not None and name not in existing_widgets:
-                    viewer.window.add_dock_widget(widget, name=name, area="right", tabify=tabify)
-                    if max_height is not None:
-                        widget.max_height = max_height
-                    widget.max_width = self.widgets_max_width
-
-            show_info("Widgets have been reset.")
-
-
     class UtilityButtonsWidget(QWidget):
         """Combined dock widget grouping Sync, Refresh, and Reset Widgets buttons."""
 
-        def __init__(self, widgets_max_width: int = 500):
+        def __init__(self):
             super().__init__()
-            self.widgets_max_width = widgets_max_width
             layout = QVBoxLayout()
             self.setLayout(layout)
 
@@ -1609,7 +1544,7 @@ if WITH_NAPARI:
             layout.addLayout(sync_refresh_row)
 
             reset_btn = QPushButton("Reset Widgets")
-            reset_btn.setToolTip("Restore all closed widgets")
+            reset_btn.setToolTip("Restore closed, hidden and moved widgets")
             reset_btn.clicked.connect(self._reset_widgets)
             layout.addWidget(reset_btn)
 
@@ -1640,43 +1575,14 @@ if WITH_NAPARI:
                 show_warning("No active napari viewer found.")
                 return
 
-            viewer_config = config_manager[_get_viewer_uid(viewer)]
+            panels = config_manager[_get_viewer_uid(viewer)].panels
 
-            existing_widgets = set()
-            for dock_widget in viewer.window._dock_widgets.values():
-                existing_widgets.add(dock_widget.name)
+            def _restore():
+                dock_panels(viewer, panels)
+                show_info("Widgets have been reset.")
 
-            (
-                show_cells_widget,
-                locate_cells_widget,
-                geometries_widget,
-                show_boundaries_widget,
-                select_data,
-                filter_cells_widget,
-                show_units_widget,
-            ) = _initialize_widgets(
-                viewer=viewer,
-                viewer_config=viewer_config
-            )
-
-            widgets_config = [
-                (select_data, "Select data", 80, False),
-                (show_cells_widget, "Show data", 170, False),
-                (show_units_widget, "Show spatial units", None, True),
-                (show_boundaries_widget, "Show boundaries", None, False),
-                (locate_cells_widget, "Navigate to cell", None, False),
-                (filter_cells_widget, "Filter cells", 150, True),
-                (geometries_widget, "Geometries", None, True),
-            ]
-
-            for widget, name, max_height, tabify in widgets_config:
-                if widget is not None and name not in existing_widgets:
-                    viewer.window.add_dock_widget(widget, name=name, area="right", tabify=tabify)
-                    if max_height is not None:
-                        widget.max_height = max_height
-                    widget.max_width = self.widgets_max_width
-
-            show_info("Widgets have been reset.")
+            # Deferred: the clicked button is itself part of a panel that is docked again
+            QTimer.singleShot(0, _restore)
 
 
     class ColorLegendWidget(QWidget):
